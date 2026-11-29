@@ -131,7 +131,7 @@ No forced major or ignored advisory is permitted. Revert the scoped lock commit
 and re-audit for rollback.
 
 The selected patch graph has zero RustSec vulnerability records. Upstream
-maintenance, glib unsoundness and yanked-package warnings remain unresolved;
+maintenance and glib unsoundness warnings remain unresolved;
 a successful audit exit does not establish complete security acceptance.
 The local formatting gate passed. Native compilation/tests and the remaining
 source checks require the complete Preflight; they are not locally established.
@@ -140,7 +140,5 @@ without polling until a completion event or owner instruction. Packaging, native
 installation and publication remain independent. Installed clients need rebuilt
 binaries to receive these dependency changes; no publication is authorized.
 
-Final graph review found compatible non-yanked replacements: async-executor
-1.14.1 and clipboard-win 5.4.3. Plan: select those patches through existing parent requirements,
-review the resulting lock delta and repeat only the affected audit before
-the still-unexecuted final source Preflight. No application contract changes.
+Compatible async-executor and clipboard-win patches remove the yanked-version warnings.
+The remaining maintenance/unsoundness residuals are not accepted risks or fixes.

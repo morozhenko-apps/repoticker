@@ -120,3 +120,20 @@ runtime diagnostics and a later separate production-release gate.
 Native acceptance is separate from the successful Rust compile and unit-test gates. On Ubuntu 24.04, a Tauri executable and DEB may build while the external AppImage `linuxdeploy` step fails. The dev-only candidate workflow sets `NO_STRIP=true` for the Linux bundling command to avoid a known incompatibility between `linuxdeploy`'s stripping tool and modern ELF relocation sections; it also enables verbose Tauri diagnostics to make future bundling failures actionable. This flag does not disable Cargo release optimization, ABI checks, or artifact integrity verification. A passing bundle still requires installed KDE acceptance.
 
 The Windows NSIS candidate depends on Tauri's verified external NSIS toolchain download. An upstream HTTP 5xx is a packaging dependency failure, not a proven application defect. Preserve Tauri's tool verification, the full NSIS build, required checksums, provenance sidecars, and fail-closed artifact upload conditions. Investigate persistent download failures rather than using unverified mirrors or skipping the packaging gate. Unpublished candidate validation never authorizes publishing or changing release branches.
+
+## Compatible native dependency maintenance
+
+Plan before lock changes: update only affected compatible transitive patches
+selected by existing Cargo requirements. Preserve manifests, enabled features,
+application code, IPC/auth/storage contracts, CI and release identities. Review
+all lock deltas and advisory paths; no exclusions or forced major migrations.
+Keep upstream maintenance/unsoundness warnings visible when no compatible fix
+is available.
+
+After the final lock edit, run formatting and a locked graph audit, then the
+existing complete source Preflight gate once. Native installation, packaging
+and publication retain their separate acceptance. Start CI only after code
+is ready, record its exact source and stop without polling until a supported
+completion event or owner instruction. Roll back the scoped lock commit with
+an ordinary revert and re-audit. Installed clients require rebuilt binaries
+to receive these dependency changes; this work does not publish them.

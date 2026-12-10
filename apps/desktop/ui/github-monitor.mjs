@@ -358,6 +358,17 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       if (first) onStage("monitor.collect_ready");
       minIntervalMs = monitorRefreshDelay(result.repositoryCount ?? 100);
       await applyCooldown(result.failure);
+      if (revision !== selectionRevision) return;
+      if (result.failure === "unauthorized") {
+        ciTracker.reset();
+        showCiStatuses(null);
+        lastState = null;
+        lastPresented = null;
+        fullReconciliationHealthy = false;
+        await publishObservation(null, result.reason, "all", null, revision);
+        hasPublishedResult = true;
+        return;
+      }
       const next = result.state
         ? mergeMetricGroup(lastState, result.state, kind)
         : invalidateMetricGroup(lastState, kind);
@@ -432,7 +443,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       if (revision !== selectionRevision) return;
       if (kind === "all") fullReconciliationHealthy = false;
       const reason = githubFailureReason(error);
-      if (kind !== "runners") {
+      if (kind !== "runners" || reason === "unauthorized") {
         ciTracker.reset();
         if (authorized && transientFailure(reason)) retainCiStatuses(reason);
         else showCiStatuses(null);
@@ -440,8 +451,10 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       if (first) onStage("monitor.failed");
       await applyCooldown(reason);
       // Keep old verified timestamps in the presentation only.
-      const next = invalidateMetricGroup(lastState, kind);
-      await publishObservation(next, githubFailureMessage(reason), kind,
+      const affected = reason === "unauthorized" ? "all" : kind;
+      const next = invalidateMetricGroup(lastState, affected);
+      if (reason === "unauthorized") lastPresented = null;
+      await publishObservation(next, githubFailureMessage(reason), affected,
         reason, revision, authorized).catch(onError);
       if (revision === selectionRevision) {
         lastState = next;
@@ -467,7 +480,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   event?.listen?.("repoticker-github-scope-changed", () => {
     invalidatePresentation("Checking GitHub connection...");
   });
-  event?.listen?.("repoticker-config-changed", () => {
+  event?.listen?.("repoticker-config-changed", evt => {
+    if (evt?.payload?.localRepositoriesOnly === true) return;
     // Settings may enable/disable notifications independently of the account.
     // Invalidate old authorized observations before the next config-only read.
     invalidatePresentation("Checking GitHub connection...");

@@ -86,3 +86,12 @@ test("long translated repository actions remeasure at every open and stay inside
   assert.match(ui, /event\.key === "ArrowUp"/);
   assert.match(ui, /repoMenu\.querySelector\("button"\)\?\.focus\(\)/);
 });
+
+test("exclusion reuses the enrolled checkout boundary and leaves local files untouched", () => {
+  assert.ok(ui.includes('["excludeRepo", "exclude_repository"]'));
+  assert.match(ui, /exclude_repository: "exclude_repository"/);
+  assert.match(ui, /repo\.remote_unavailable === true/);
+  assert.match(ui, /repo\?\.fetch_required === true/);
+  assert.equal(cardText("en", "excludeRepo"), "Exclude from list");
+  assert.equal(cardText("ru", "excludeRepo"), "Исключить из списка");
+});

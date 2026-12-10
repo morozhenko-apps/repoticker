@@ -49,6 +49,7 @@ let progress = null;
 let idleTimer = null;
 let cardVisible = false;
 let localScanActive = false;
+let postGitRefreshPending = false;
 let ciStatuses = null;
 function updateReposActivity() {
   const loading = shouldSpinForRepos(localScanActive, firstSnapshotReady);
@@ -141,6 +142,13 @@ function showRepoMenu(button, repoPath) {
   if (alreadyOpen) return;
   menuAnchor = button;
   menuRepoPath = repoPath;
+  const repo = snapshot.repositories.find(item => item.path === repoPath);
+  for (const item of repoMenu.querySelectorAll("button")) {
+    if (item.dataset.localeKey === "safeSync")
+      item.disabled = postGitRefreshPending || repo?.fetch_required === true || busy;
+    if (item.dataset.localeKey === "excludeRepo")
+      item.disabled = busy || Boolean(progress && progress.phase !== "finish");
+  }
   // A previous opening may have used another locale or text scale.
   // Recompute intrinsic content size instead of measuring stale inline width.
   repoMenu.style.width = "";
@@ -165,7 +173,8 @@ for (const [key, operation] of [
   ["safeSync", "safe_sync"],
   ["openGithub", "open_github"],
   ["openFolder", "open_folder"],
-  ["copyPath", "copy_path"]
+  ["copyPath", "copy_path"],
+  ["excludeRepo", "exclude_repository"]
 ]) {
   const item = addText(repoMenu, "button", cardText(cardLanguage, key));
   item.dataset.localeKey = key;
@@ -178,7 +187,8 @@ for (const [key, operation] of [
     const nativeActions = {
       open_github: "open_repository_on_github",
       open_folder: "open_repository_folder",
-      copy_path: "copy_repository_path"
+      copy_path: "copy_repository_path",
+      exclude_repository: "exclude_repository"
     };
     if (Object.hasOwn(nativeActions, operation)) {
       try {
@@ -193,7 +203,7 @@ for (const [key, operation] of [
 }
 
 repoMenu.addEventListener("keydown", event => {
-  const items = [...repoMenu.querySelectorAll("button")];
+  const items = [...repoMenu.querySelectorAll("button")].filter(item => !item.disabled);
   const current = items.indexOf(document.activeElement);
   let target = null;
   if (event.key === "ArrowDown") target = items[(current + 1) % items.length];
@@ -215,6 +225,10 @@ byId("repo-list").addEventListener("scroll", () => hideRepoMenus(), { passive: t
 window.addEventListener("resize", () => hideRepoMenus());
 
 function paintCiIndicator(row, repo) {
+  row.classList.toggle("is-remote-unavailable", repo.remote_unavailable === true);
+  const remoteMessage = repo.remote_unavailable ? "remoteUnavailable" :
+    repo.fetch_required ? "fetchRequired" : null;
+  row.title = remoteMessage ? repo.path + "\n" + cardText(cardLanguage, remoteMessage) : repo.path;
   const outcome = ciOutcomeForRepo(repo, ciStatuses);
   const indicatorState = repoRowIndicator(repo, outcome);
   const indicator = row.querySelector(".repo-delta");
@@ -284,7 +298,7 @@ function updateActionState() {
     (isRunning && !fetching) || (!isRunning && !hasRepos);
   byId("fetch-all").title = cardText(cardLanguage,
     fetchCancelling ? "stopping" : fetching ? "fetchCancel" : "fetchTitle");
-  byId("sync-all").disabled = isRunning || eligible === 0;
+  byId("sync-all").disabled = isRunning || postGitRefreshPending || eligible === 0;
   for (const [operation, id] of [["fetch", "fetch-all"], ["safe_sync", "sync-all"]]) {
     const button = byId(id);
     const active = progress?.operation === operation;
@@ -548,6 +562,7 @@ const refreshSnapshot = createScanRefreshQueue({
     return { revision, next };
   },
   publish: ({ revision, next }) => {
+    postGitRefreshPending = false;
     render(reconcileScanPresentation(next, snapshot, revision, monitorRevision));
     if (!firstSnapshotReady) {
       firstSnapshotReady = true;
@@ -598,8 +613,17 @@ async function cancelActiveFetch() {
   }
   updateActionState();
 }
+function clearGitProgress() {
+  progress = null;
+  fetchCancelling = false;
+  document.querySelectorAll(".repo-row").forEach(row => {
+    row.classList.remove("is-running", "is-finished", "is-failed");
+  });
+}
 async function runGitAction(operation, repoPath = null) {
-  if (busy) return;
+  if (busy || (operation !== "fetch" && postGitRefreshPending)) return;
+  if (operation !== "fetch" && repoPath &&
+      snapshot.repositories.find(item => item.path === repoPath)?.fetch_required) return;
   busy = true;
   progress = { operation, total: 0, completed: 0, path: "", phase: "begin", active: new Set(), done: new Set(), errors: new Set() };
   clearError();
@@ -607,16 +631,17 @@ async function runGitAction(operation, repoPath = null) {
   try {
     const result = await invoke("perform_git_action", { operation, repoPath });
     consumeResults(result);
-    await refresh();
   } catch (error) {
     showError(error);
   } finally {
     busy = false;
-    progress = null;
-    fetchCancelling = false;
+    postGitRefreshPending = true;
+    clearGitProgress();
     updateActionState();
-    render(snapshot);
   }
+  // Git has finished. Restore the action labels now, while the independent
+  // scan refreshes the actual refs. Safe Sync remains gated until publication.
+  await refresh();
 }
 function resetView() {
   resetQuota();
@@ -689,9 +714,8 @@ window.__TAURI__?.event?.listen?.("repoticker-git-progress", event => {
     if (payload.status === "error") progress.errors.add(payload.path);
   }
   if (payload.phase === "finish") {
-    fetchCancelling = false;
-    // Clear after native tray operations finish; GUI invocations clear in finally.
-    if (!busy) progress = null;
+    postGitRefreshPending = true;
+    clearGitProgress();
   }
   updateActionState();
   // Only paint changed row; do not reconstruct the entire list or reset its scroll.
@@ -739,7 +763,9 @@ window.__TAURI__?.event?.listen?.("repoticker-github-scope-changed", refreshMoni
 window.__TAURI__?.event?.listen?.("repoticker-git-action-finished", async event => {
   if (event.payload?.Ok) consumeResults(event.payload.Ok);
   else if (event.payload?.Err) showError(event.payload.Err);
-  progress = null;
+  postGitRefreshPending = true;
+  clearGitProgress();
+  updateActionState();
   await refresh();
 });
 // The persisted locale can be shown before slow local Git discovery.

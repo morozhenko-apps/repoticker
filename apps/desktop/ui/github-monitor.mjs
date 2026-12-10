@@ -237,6 +237,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   let lastRunnerAttempt = 0;
   let cooldownUntil = 0;
   let minIntervalMs = monitorRefreshDelay(100);
+  let budgetIntervalMs = 0;
   let relayOnline = false;
   let fullReconciliationHealthy = false;
   let hasPublishedResult = false;
@@ -259,7 +260,10 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   async function publishObservation(next, message, kind, reason, revision, authorized = true) {
     const presentation = authorized
       ? retainMonitorPresentation(lastPresented, next, kind, reason) : null;
-    await publish(authorized, presentation, message, revision);
+    const detail = reason === "rate_limited" && cooldownUntil > now()
+      ? githubFailureMessage("rate_limited") + " Retry after: " + new Date(cooldownUntil).toISOString()
+      : message;
+    await publish(authorized, presentation, detail, revision);
     if (revision === selectionRevision) lastPresented = presentation;
   }
   function invalidatePresentation(message) {
@@ -267,6 +271,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     showCiStatuses(null);
     lastPresented = null;
     selectionRevision++;
+    budgetIntervalMs = 0;
+    minIntervalMs = monitorRefreshDelay(100);
     fullReconciliationHealthy = false;
     hasPublishedResult = false;
     lastState = null;
@@ -285,18 +291,26 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       onError(error);
     }
   }
-  async function refresh(force = false, kind = "all") {
+  async function refresh(force = false, kind = "all", automatic = false) {
     if (!["all", "runners", "tasks"].includes(kind)) return;
+    const recoveryDue = cooldownUntil > 0 && now() >= cooldownUntil;
+    if (automatic && !recoveryDue && budgetIntervalMs > 0 &&
+        now() - lastAttempt < budgetIntervalMs) return;
     if (busy) {
       if (force) rerunKind = rerunKind && rerunKind !== kind ? "all" : kind;
       return;
     }
-    if (!force) {
+    if (!force && !recoveryDue) {
+      if (now() < cooldownUntil) return;
       const lastForGroup = kind === "all" ? lastFullAttempt :
         kind === "runners" ? lastRunnerAttempt : lastAttempt;
       const interval = kind === "all" && relayOnline && fullReconciliationHealthy
-        ? HYBRID_FULL_RECONCILE_MS : minIntervalMs;
+        ? Math.max(HYBRID_FULL_RECONCILE_MS, minIntervalMs) : minIntervalMs;
       if (now() - lastForGroup < interval) return;
+    }
+    if (recoveryDue) {
+      cooldownUntil = 0;
+      budgetIntervalMs = 0;
     }
     busy = true;
     onRefreshState(kind, true);
@@ -356,7 +370,21 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       });
       if (revision !== selectionRevision) return;
       if (first) onStage("monitor.collect_ready");
-      minIntervalMs = monitorRefreshDelay(result.repositoryCount ?? 100);
+      const repositoryCount = result.repositoryCount ?? 100;
+      minIntervalMs = monitorRefreshDelay(repositoryCount);
+      budgetIntervalMs = 0;
+      // This is a local IPC snapshot of response headers, not another API call.
+      try {
+        const seconds = await invoke("github_api_monitor_interval_seconds", { repositoryCount });
+        if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86_400 &&
+            seconds * 1000 > minIntervalMs) {
+          budgetIntervalMs = seconds * 1000;
+          minIntervalMs = budgetIntervalMs;
+        }
+      } catch (_) {
+        // Older native runtime: retain the existing bounded base interval.
+      }
+      if (revision !== selectionRevision) return;
       await applyCooldown(result.failure);
       if (revision !== selectionRevision) return;
       if (result.failure === "unauthorized") {
@@ -416,7 +444,10 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         });
         if (revision !== selectionRevision) return;
         const completedFailure = observations.some(item => item.reason === "rate_limited");
-        if (completedFailure) await applyCooldown("rate_limited");
+        if (completedFailure) {
+          fullReconciliationHealthy = false;
+          await applyCooldown("rate_limited");
+        }
         if (revision !== selectionRevision) return;
         showCiStatuses(projectLatestCiStatuses(next.scope.organization, observations, lastCiStatuses));
         if (!trustedCiRead || completedFailure) ciTracker.reset();
@@ -497,7 +528,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       fullReconciliationHealthy = false;
       // A failed WebSocket may have lost hints; immediately reconcile with
       // REST, still subject to the global GitHub API cooldown.
-      void refresh(true, "all");
+      void refresh(true, "all", true);
     }
   }
   event?.listen?.("repoticker-relay-state", evt => {
@@ -525,7 +556,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     }
     lastRelay[kind] = timestamp;
     trailingRelayTasks = false;
-    void refresh(true, kind);
+    void refresh(true, kind, true);
   });
 
   // One cheap scheduling tick: keep runner capacity fresh, use relay hints
@@ -543,7 +574,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         now() >= cooldownUntil) {
       trailingRelayTasks = false;
       lastRelay.tasks = now();
-      void refresh(true, "tasks");
+      void refresh(true, "tasks", true);
     }
   }, REFRESH_MS);
   event?.listen?.("repoticker-card-shown", () => { void refresh(); });

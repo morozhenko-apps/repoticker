@@ -399,23 +399,33 @@ pub async fn github_api_get(app: AppHandle, path: String) -> Result<Value, Strin
         .send()
         .await
         .map_err(|_| "GitHub API network error.")?;
+    let remaining = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|header| header.to_str().ok());
+    let reset = response
+        .headers()
+        .get("x-ratelimit-reset")
+        .and_then(|header| header.to_str().ok());
+    if (response.status().is_success() || response.status() == reqwest::StatusCode::NOT_MODIFIED)
+        && cached.unchanged(lookup.generation)
+    {
+        gate.observe_budget(
+            lookup.generation,
+            remaining,
+            reset,
+            github_rate_gate::now_unix(),
+        );
+    }
     if response.status() == reqwest::StatusCode::NOT_MODIFIED {
         return cached
             .not_modified(&path, &lookup)
             .ok_or_else(|| "GitHub conditional response unavailable.".into());
     }
     if !response.status().is_success() {
-        let remaining = response
-            .headers()
-            .get("x-ratelimit-remaining")
-            .and_then(|header| header.to_str().ok());
         let retry_after = response
             .headers()
             .get(header::RETRY_AFTER)
-            .and_then(|header| header.to_str().ok());
-        let reset = response
-            .headers()
-            .get("x-ratelimit-reset")
             .and_then(|header| header.to_str().ok());
         if let Some(duration) = github_rate_gate::backoff_duration(
             response.status().as_u16(),

@@ -2197,6 +2197,7 @@ fn main() {
             github_session::github_flow_status,
             github_api::github_api_get,
             github_rate_gate::github_api_cooldown_seconds,
+            github_rate_gate::github_api_monitor_interval_seconds,
             monitor_cache::github_monitor_publish,
             monitor_cache::github_monitor_snapshot,
             github_set_monitor_org,

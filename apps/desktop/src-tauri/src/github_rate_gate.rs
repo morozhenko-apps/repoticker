@@ -12,9 +12,79 @@ const MAX_SECONDS: u64 = 86_400;
 #[derive(Default)]
 pub struct GitHubRateGate {
     until: Mutex<Option<Instant>>,
+    budget: Mutex<Option<BudgetObservation>>,
+}
+
+#[derive(Clone, Copy)]
+struct BudgetObservation {
+    generation: u64,
+    remaining: u64,
+    reset_at: u64,
+}
+
+fn monitor_interval_seconds(remaining: u64, reset_at: u64, now: u64, repositories: u32) -> u64 {
+    let window = reset_at.saturating_sub(now);
+    if window == 0 || window > MAX_SECONDS {
+        return 0;
+    }
+    // Estimate a full poll, leaving at least half the observed quota for
+    // other clients sharing this user's budget. ETags may reduce actual use.
+    let requests = 3 * u64::from(repositories.clamp(1, 100)) + 3;
+    requests
+        .saturating_mul(window)
+        .div_ceil((remaining / 2).max(1))
+        .min(window)
 }
 
 impl GitHubRateGate {
+    pub fn observe_budget(
+        &self,
+        generation: u64,
+        remaining: Option<&str>,
+        reset: Option<&str>,
+        now: u64,
+    ) {
+        let (Some(remaining), Some(reset_at)) = (
+            remaining.and_then(|value| value.parse::<u64>().ok()),
+            reset.and_then(|value| value.parse::<u64>().ok()),
+        ) else {
+            return;
+        };
+        if reset_at <= now || reset_at.saturating_sub(now) > MAX_SECONDS {
+            return;
+        }
+        let mut budget = self.budget.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(previous) = *budget {
+            if previous.generation == generation && previous.reset_at > reset_at {
+                return;
+            }
+        }
+        let remaining = match *budget {
+            Some(previous) if previous.generation == generation && previous.reset_at == reset_at => {
+                remaining.min(previous.remaining)
+            }
+            _ => remaining,
+        };
+        *budget = Some(BudgetObservation {
+            generation,
+            remaining,
+            reset_at,
+        });
+        drop(budget);
+        if remaining == 0 {
+            self.defer(Duration::from_secs(reset_at.saturating_sub(now)));
+        }
+    }
+
+    pub fn monitor_interval(&self, repositories: u32, now: u64, generation: u64) -> u64 {
+        let budget = self.budget.lock().unwrap_or_else(|err| err.into_inner());
+        budget
+            .filter(|value| value.generation == generation)
+            .map_or(0, |value| {
+                monitor_interval_seconds(value.remaining, value.reset_at, now, repositories)
+            })
+    }
+
     pub fn remaining_seconds(&self) -> u64 {
         let until = self.until.lock().unwrap_or_else(|err| err.into_inner());
         let left = until
@@ -78,9 +148,42 @@ pub fn github_api_cooldown_seconds(app: AppHandle) -> u64 {
     app.state::<GitHubRateGate>().remaining_seconds()
 }
 
+/// Local IPC only; does not spend the REST budget to read the budget.
+#[tauri::command]
+pub fn github_api_monitor_interval_seconds(app: AppHandle, repository_count: u32) -> u64 {
+    let generation = app
+        .state::<crate::github_etag_cache::GitHubETagCache>()
+        .snapshot("")
+        .generation;
+    app.state::<GitHubRateGate>()
+        .monitor_interval(repository_count, now_unix(), generation)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remaining_budget_slows_monitoring_and_expires_at_reset() {
+        let now = 100;
+        assert_eq!(monitor_interval_seconds(5000, 3700, now, 35), 156);
+        assert_eq!(monitor_interval_seconds(1000, 1900, now, 35), 389);
+        assert_eq!(monitor_interval_seconds(1, 1900, now, 35), 1800);
+        assert_eq!(monitor_interval_seconds(0, 1900, now, 35), 1800);
+        assert_eq!(monitor_interval_seconds(0, 100, now, 35), 0);
+        assert_eq!(monitor_interval_seconds(0, 100000, now, 35), 0);
+    }
+
+    #[test]
+    fn out_of_order_budget_responses_cannot_raise_remaining_in_same_window() {
+        let gate = GitHubRateGate::default();
+        gate.observe_budget(1, Some("100"), Some("1900"), 100);
+        gate.observe_budget(1, Some("200"), Some("1900"), 100);
+        assert_eq!(gate.monitor_interval(1, 100, 1), 216);
+        assert_eq!(gate.monitor_interval(1, 100, 2), 0);
+        gate.observe_budget(2, Some("1000"), Some("1900"), 100);
+        assert_eq!(gate.monitor_interval(1, 100, 2), 22);
+    }
 
     #[test]
     fn rate_gate_respects_retry_after_then_reset_and_bounded_fallback() {

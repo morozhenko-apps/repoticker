@@ -821,3 +821,31 @@ test("manual metric refresh never merges identities from a different account", (
   assert.deepEqual(mergeMetricGroup(older, updated, "tasks"), updated);
   assert.deepEqual(mergeMetricGroup(older, updated, "runners"), updated);
 });
+
+test("provider budget extends automatic polling but manual refresh remains explicit", async () => {
+  let clock = 1000;
+  let collections = 0;
+  const refresh = startGithubMonitoring({
+    invoke: async (name) => {
+      if (name === "github_auth_status") return { connected: true };
+      if (name === "get_monitor_selection") return { github_monitor_org: "team", github_monitor_repositories: [] };
+      if (name === "github_api_monitor_interval_seconds") return 900;
+      if (name === "github_monitor_publish") return null;
+      throw Error("Unexpected command " + name);
+    },
+    now: () => clock, schedule: () => {},
+    collect: async () => {
+      collections++;
+      return { state: { counts: { running: 1 }, coverage: { jobs: true } }, repositoryCount: 1 };
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  clock += 120_000;
+  await refresh();
+  assert.equal(collections, 1);
+  clock += 780_000;
+  await refresh();
+  assert.equal(collections, 2);
+  await refresh(true);
+  assert.equal(collections, 3);
+});

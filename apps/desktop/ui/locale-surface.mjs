@@ -1,6 +1,7 @@
 /** About, runner/task hover and billing-display terms for L10N-20. */
 export const SURFACE_TERMS = Object.freeze({
   "es": {
+    "Retry after": "Reintentar después de",
     "Close": "Cerrar",
     "RepoTicker application icon": "Icono de la aplicación RepoTicker",
     "Open morozhenko.com in your browser": "Abrir morozhenko.com en el navegador",
@@ -19,6 +20,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Más ejecutores propios"
   },
   "pt": {
+    "Retry after": "Tentar novamente após",
     "Close": "Fechar",
     "RepoTicker application icon": "Ícone da aplicação RepoTicker",
     "Open morozhenko.com in your browser": "Abrir morozhenko.com no navegador",
@@ -37,6 +39,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Mais executores próprios"
   },
   "de": {
+    "Retry after": "Erneuter Versuch frühestens",
     "Close": "Schließen",
     "RepoTicker application icon": "RepoTicker-App-Symbol",
     "Open morozhenko.com in your browser": "morozhenko.com im Browser öffnen",
@@ -55,6 +58,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Weitere selbst gehostete Runner"
   },
   "fr": {
+    "Retry after": "Nouvelle tentative après",
     "Close": "Fermer",
     "RepoTicker application icon": "Icône de l'application RepoTicker",
     "Open morozhenko.com in your browser": "Ouvrir morozhenko.com dans le navigateur",
@@ -73,6 +77,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Autres exécuteurs auto-hébergés"
   },
   "it": {
+    "Retry after": "Nuovo tentativo dopo",
     "Close": "Chiudi",
     "RepoTicker application icon": "Icona dell'app RepoTicker",
     "Open morozhenko.com in your browser": "Apri morozhenko.com nel browser",
@@ -91,6 +96,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Altri runner self-hosted"
   },
   "pl": {
+    "Retry after": "Ponów po",
     "Close": "Zamknij",
     "RepoTicker application icon": "Ikona aplikacji RepoTicker",
     "Open morozhenko.com in your browser": "Otwórz morozhenko.com w przeglądarce",
@@ -109,6 +115,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Więcej runnerów własnych"
   },
   "hi": {
+    "Retry after": "इसके बाद पुनः प्रयास करें",
     "Close": "बंद करें",
     "RepoTicker application icon": "RepoTicker ऐप आइकन",
     "Open morozhenko.com in your browser": "ब्राउज़र में morozhenko.com खोलें",
@@ -127,6 +134,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "अन्य स्वयं होस्ट किए गए रनर"
   },
   "zh-Hant": {
+    "Retry after": "重試時間不早於",
     "Close": "關閉",
     "RepoTicker application icon": "RepoTicker 應用程式圖示",
     "Open morozhenko.com in your browser": "在瀏覽器開啟 morozhenko.com",
@@ -145,6 +153,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "更多自行託管的執行器"
   },
   "ja": {
+    "Retry after": "再試行可能時刻",
     "Close": "閉じる",
     "RepoTicker application icon": "RepoTicker アプリアイコン",
     "Open morozhenko.com in your browser": "ブラウザーで morozhenko.com を開く",
@@ -163,6 +172,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "ほかのセルフホストランナー"
   },
   "nl": {
+    "Retry after": "Opnieuw proberen na",
     "Close": "Sluiten",
     "RepoTicker application icon": "RepoTicker-appicoon",
     "Open morozhenko.com in your browser": "morozhenko.com openen in de browser",
@@ -181,6 +191,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Meer zelfgehoste runners"
   },
   "sv": {
+    "Retry after": "Försök igen efter",
     "Close": "Stäng",
     "RepoTicker application icon": "RepoTicker-programikon",
     "Open morozhenko.com in your browser": "Öppna morozhenko.com i webbläsaren",
@@ -199,6 +210,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Fler självhostade runner"
   },
   "tr": {
+    "Retry after": "Şu zamandan sonra yeniden dene",
     "Close": "Kapat",
     "RepoTicker application icon": "RepoTicker uygulama simgesi",
     "Open morozhenko.com in your browser": "morozhenko.com adresini tarayıcıda aç",
@@ -217,6 +229,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Diğer kendi barındırılan çalıştırıcılar"
   },
   "ko": {
+    "Retry after": "다음 시간 이후 재시도",
     "Close": "닫기",
     "RepoTicker application icon": "RepoTicker 앱 아이콘",
     "Open morozhenko.com in your browser": "브라우저에서 morozhenko.com 열기",
@@ -235,6 +248,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "추가 자체 호스팅 러너"
   },
   "bn": {
+    "Retry after": "এর পরে আবার চেষ্টা করুন",
     "Close": "বন্ধ করুন",
     "RepoTicker application icon": "RepoTicker অ্যাপ আইকন",
     "Open morozhenko.com in your browser": "ব্রাউজারে morozhenko.com খুলুন",
@@ -253,6 +267,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "আরও নিজে হোস্ট করা রানার"
   },
   "th": {
+    "Retry after": "ลองอีกครั้งหลัง",
     "Close": "ปิด",
     "RepoTicker application icon": "ไอคอนแอป RepoTicker",
     "Open morozhenko.com in your browser": "เปิด morozhenko.com ในเบราว์เซอร์",
@@ -271,6 +286,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "รันเนอร์ที่โฮสต์เองเพิ่มเติม"
   },
   "id": {
+    "Retry after": "Coba lagi setelah",
     "Close": "Tutup",
     "RepoTicker application icon": "Ikon aplikasi RepoTicker",
     "Open morozhenko.com in your browser": "Buka morozhenko.com di browser",
@@ -289,6 +305,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Runner yang dihosting sendiri lainnya"
   },
   "fil": {
+    "Retry after": "Subukan muli pagkatapos",
     "Close": "Isara",
     "RepoTicker application icon": "Icon ng RepoTicker app",
     "Open morozhenko.com in your browser": "Buksan ang morozhenko.com sa browser",
@@ -307,6 +324,7 @@ export const SURFACE_TERMS = Object.freeze({
     "More self-hosted": "Iba pang sariling-host na runner"
   },
   "ar": {
+    "Retry after": "إعادة المحاولة بعد",
     "Close": "إغلاق",
     "RepoTicker application icon": "أيقونة تطبيق RepoTicker",
     "Open morozhenko.com in your browser": "فتح morozhenko.com في المتصفح",

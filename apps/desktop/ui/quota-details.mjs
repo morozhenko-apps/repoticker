@@ -111,6 +111,9 @@ function billingDetails(billing = null, language = "en") {
  */
 export function buildHoverDetails(state, kind = "billing", authorized = false, statusMessage = null, billing = null, language = "en") {
   if (!isHoverKind(kind)) return notReady(authorized, "Status", "Unknown tooltip type.");
+  const retry = typeof statusMessage === "string" &&
+    /^(GitHub API rate limited\. Monitoring will retry on its normal schedule\.) Retry after: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/.exec(statusMessage);
+  if (retry) statusMessage = retry[1] + "\nRetry after: " + localCheckedTime(retry[2], undefined, language);
   // Distinguish checking the OS keyring / loading data from an actually
   // disconnected account. Neither phase asserts that counts are known.
   if (!state && ["Checking GitHub connection...", "Connecting to GitHub..."].includes(statusMessage))
@@ -125,8 +128,10 @@ export function buildHoverDetails(state, kind = "billing", authorized = false, s
     ? (hasSeparateTimes ? state.checkedAtRunners : state.checkedAt)
     : (hasSeparateTimes ? state.checkedAtTasks : state.checkedAt);
   result.message = "Checked: " + localCheckedTime(checkedAt, undefined, language);
-  if (statusMessage && (kind === "runners" ? state.staleRunners : state.staleTasks))
-    result.message += "\n" + statusMessage;
+  const affected = kind === "runners"
+    ? state.staleRunners || state.coverage.runners !== true
+    : state.staleTasks || state.coverage.jobs !== true;
+  if (statusMessage && affected) result.message += "\n" + statusMessage;
   return result;
 }
 

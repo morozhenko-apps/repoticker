@@ -61,6 +61,9 @@ struct RemoteFetchState(Mutex<std::collections::BTreeMap<PathBuf, bool>>);
 fn repository_not_found(error: &GitError) -> bool {
     error.0.lines().any(|line| {
         let line = line.trim();
+        let line = line
+            .strip_prefix("git fetch --all --prune --quiet: ")
+            .unwrap_or(line);
         line.eq_ignore_ascii_case("remote: Repository not found.")
             || (line.starts_with("fatal: repository '") && line.ends_with("' not found"))
     })
@@ -1362,7 +1365,7 @@ async fn exclude_repository(
                 if repositories.iter().any(|path| {
                     path != &selected && path.file_name() == selected.file_name()
                 }) {
-                    return Err("Multiple enrolled repositories have this folder name. Use Settings.".into());
+                    return Err("Duplicate enrolled folder name. Use Settings.".into());
                 }
                 let name = selected
                     .file_name()

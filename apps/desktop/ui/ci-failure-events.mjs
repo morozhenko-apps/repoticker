@@ -81,7 +81,7 @@ export async function collectRecentCompleted({
         // The notification observation remains failed.
         const reason = githubFailureReason(error);
         results[slot] = { repository, error: "unavailable",
-          ...(["rate_limited", "network"].includes(reason) ? { reason } : {}) };
+          ...(["rate_limited", "network", "unauthorized"].includes(reason) ? { reason } : {}) };
       }
     }
   }));

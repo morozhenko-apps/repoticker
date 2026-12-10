@@ -109,7 +109,7 @@ export async function collectForAccount({
   const runnerOnlyPermissionDenied = state.errors.some(error =>
     error.scope === "runners" && error.reason === "permission_denied"
   ) && state.errors.every(error => error.scope === "runners");
-  return { state, repositoryCount: missingSelection ? selectedRepositories.length : repos.items.length,
+  return { state, ...(missingSelection ? { missingSelection: true } : {}), repositoryCount: missingSelection ? selectedRepositories.length : repos.items.length,
     failure, reason: failure === "incomplete" && missingSelection
       ? "Some selected GitHub repositories are unavailable."
       : failure ? githubFailureMessage(failure, runnerOnlyPermissionDenied ? "runners" : "monitor")
@@ -376,6 +376,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       // This is a local IPC snapshot of response headers, not another API call.
       try {
         const seconds = await invoke("github_api_monitor_interval_seconds", { repositoryCount });
+        if (revision !== selectionRevision) return;
         if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86_400 &&
             seconds * 1000 > minIntervalMs) {
           budgetIntervalMs = seconds * 1000;
@@ -394,7 +395,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         lastPresented = null;
         fullReconciliationHealthy = false;
         await publishObservation(null, result.reason, "all", null, revision);
-        hasPublishedResult = true;
+        if (revision === selectionRevision) hasPublishedResult = true;
         return;
       }
       const next = result.state
@@ -433,7 +434,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         next.scope?.organization && Array.isArray(next.scope.repositories);
       // The status read is independent of notification opt-in and uses the
       // same bounded API snapshot as notifications when they are enabled.
-      const independentCiRead = revision === selectionRevision && kind !== "runners" &&
+      const independentCiRead = result.missingSelection === true &&
+        revision === selectionRevision && kind !== "runners" &&
         next?.scope?.organization && next.scope.repositories?.length > 0 &&
         !["unauthorized", "rate_limited", "network"].includes(result.failure);
       if ((trustedCiRead || (independentCiRead && onCiStatus)) &&
@@ -443,6 +445,15 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
           repositories: next.scope.repositories, maxPages: 1
         });
         if (revision !== selectionRevision) return;
+        if (observations.some(item => item.reason === "unauthorized")) {
+          ciTracker.reset();
+          showCiStatuses(null);
+          lastState = null;
+          lastPresented = null;
+          fullReconciliationHealthy = false;
+          await publishObservation(null, githubFailureMessage("unauthorized"), "all", null, revision);
+          return;
+        }
         const completedFailure = observations.some(item => item.reason === "rate_limited");
         if (completedFailure) {
           fullReconciliationHealthy = false;
@@ -481,6 +492,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       }
       if (first) onStage("monitor.failed");
       await applyCooldown(reason);
+      if (revision !== selectionRevision) return;
       // Keep old verified timestamps in the presentation only.
       const affected = reason === "unauthorized" ? "all" : kind;
       const next = invalidateMetricGroup(lastState, affected);

@@ -1,5 +1,16 @@
 # RepoTicker engineering contract
 
+## Read first
+
+- [Product](docs/PRODUCT.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security](docs/SECURITY.md)
+- [CI](docs/CI.md)
+- [Release](docs/RELEASE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Documentation index](docs/README.md)
+
+
 RepoTicker is a local-first Git and GitHub activity companion. These are operating rules for agents working in this repository.
 
 ## Source and branch ownership

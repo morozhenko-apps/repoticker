@@ -73,7 +73,7 @@ export async function collectRunnerState({
   const needTasks = kind !== "runners";
   if (typeof org !== "string" || !NAME.test(org) || org === "." || org === "..")
     throw Error("Invalid organization");
-  if (!Array.isArray(repositories) || !repositories.length) {
+  if (!Array.isArray(repositories) || (!repositories.length && kind !== "runners")) {
     throw Error("Select repositories to monitor");
   }
   if (typeof get !== "function" || !Number.isInteger(concurrency) ||

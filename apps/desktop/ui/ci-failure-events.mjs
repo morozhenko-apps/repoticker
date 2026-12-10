@@ -1,3 +1,4 @@
+import { githubFailureReason } from "./github-errors.mjs";
 /** Read-only completed CI inputs. Does not send notifications or hold credentials.
  * Native GitHub REST transport projects the exact fields accepted here.
  */
@@ -75,9 +76,12 @@ export async function collectRecentCompleted({
           if (payload.workflow_runs.length < PAGE_SIZE) break;
         }
         results[slot] = { repository, runs };
-      } catch (_) {
-        // A partial/failed read must not establish a baseline or emit alerts.
-        results[slot] = { repository, error: "unavailable" };
+      } catch (error) {
+        // Only a classified transient error may reuse a display fact.
+        // The notification observation remains failed.
+        const reason = githubFailureReason(error);
+        results[slot] = { repository, error: "unavailable",
+          ...(["rate_limited", "network"].includes(reason) ? { reason } : {}) };
       }
     }
   }));

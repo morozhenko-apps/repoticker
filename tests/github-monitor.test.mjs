@@ -343,7 +343,7 @@ test("partially rate-limited collection carries covered counts and honors cooldo
   assert.equal(calls, 1);
 });
 
-test("offline errors publish unknown counts, not stale successful counts", async () => {
+test("offline errors retain verified display counts without new verification", async () => {
   let calls = 0;
   const messages = [];
   const refresh = startGithubMonitoring({
@@ -367,7 +367,8 @@ test("offline errors publish unknown counts, not stale successful counts", async
   await refresh(true);
   assert.equal(calls, 2);
   assert.equal(messages.at(-1).connected, true);
-  assert.equal(messages.at(-1).runnerState, null);
+  assert.equal(messages.at(-1).runnerState.counts.running, 4);
+  assert.equal(messages.at(-1).runnerState.staleTasks, true);
   assert.match(messages.at(-1).message, /network unavailable/);
 });
 

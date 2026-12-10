@@ -405,9 +405,6 @@ pub async fn github_api_get(app: AppHandle, path: String) -> Result<Value, Strin
             .ok_or_else(|| "GitHub conditional response unavailable.".into());
     }
     if !response.status().is_success() {
-        if matches!(response.status().as_u16(), 401 | 403 | 404) {
-            cached.invalidate();
-        }
         let remaining = response
             .headers()
             .get("x-ratelimit-remaining")
@@ -428,6 +425,8 @@ pub async fn github_api_get(app: AppHandle, path: String) -> Result<Value, Strin
             github_rate_gate::now_unix(),
         ) {
             gate.defer(duration);
+        } else if matches!(response.status().as_u16(), 401 | 403 | 404) {
+            cached.invalidate();
         }
         return Err(api_http_failure(response.status().as_u16(), remaining, retry_after).into());
     }

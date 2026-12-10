@@ -7,7 +7,9 @@ import { mergeMonitorPresentation, reconcileScanPresentation } from "./monitor-p
 import { placeRepoMenu } from "./repo-menu.mjs";
 import { localeDirection } from "./locale-catalog.mjs";
 import { createScanRefreshQueue, shouldSpinForRepos } from "./scan-refresh.mjs";
-import { ciOutcomeForRepo } from "./ci-status.mjs";
+import { ciOutcomeForRepo, ciStaleReasonForRepo } from "./ci-status.mjs";
+import { githubFailureMessage } from "./github-errors.mjs";
+import { localizedKnownError } from "./locale-errors.mjs";
 import { repoRowIndicator } from "./repo-row-indicator.mjs";
 import { disableBrowserContextMenu } from "./browser-context-menu.mjs";
 
@@ -222,8 +224,12 @@ function paintCiIndicator(row, repo) {
   const label = indicatorState.kind === "git" ? indicatorState.text :
     indicatorState.kind === "unknown" ? cardText(cardLanguage, "unknown") :
     cardText(cardLanguage, statusKey);
-  indicator.title = label;
-  indicator.setAttribute("aria-label", label);
+  const stale = ciStaleReasonForRepo(repo, ciStatuses);
+  const title = indicatorState.kind === "ci" && stale
+    ? label + "\n" + localizedKnownError(cardLanguage, githubFailureMessage(stale))
+    : label;
+  indicator.title = title;
+  indicator.setAttribute("aria-label", title);
   indicator.classList.toggle("is-git-pending", indicatorState.kind === "git");
   indicator.classList.toggle("is-ci-success", indicatorState.kind === "ci" && outcome === "success");
   indicator.classList.toggle("is-ci-failed", indicatorState.kind === "ci" && outcome === "failure");

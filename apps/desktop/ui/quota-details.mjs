@@ -125,6 +125,8 @@ export function buildHoverDetails(state, kind = "billing", authorized = false, s
     ? (hasSeparateTimes ? state.checkedAtRunners : state.checkedAt)
     : (hasSeparateTimes ? state.checkedAtTasks : state.checkedAt);
   result.message = "Checked: " + localCheckedTime(checkedAt, undefined, language);
+  if (statusMessage && (kind === "runners" ? state.staleRunners : state.staleTasks))
+    result.message += "\n" + statusMessage;
   return result;
 }
 

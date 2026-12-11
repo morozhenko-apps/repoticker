@@ -31,8 +31,7 @@ impl Default for CacheState {
 
 const MAX_SUMMARY_BYTES: usize = 262_144;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const RATE_LIMIT: &str =
-    "GitHub API rate limited. Monitoring will retry on its normal schedule.";
+const RATE_LIMIT: &str = "GitHub API rate limited. Monitoring will retry on its normal schedule.";
 
 fn invalid_summary() -> String {
     "Invalid monitor summary.".into()
@@ -61,7 +60,7 @@ fn utc(value: &str) -> bool {
     {
         return false;
     }
-    let number = |start, end| {
+    let number = |start: usize, end: usize| {
         let part = &value[start..end];
         if part.bytes().all(|byte| byte.is_ascii_digit()) {
             part.parse::<u32>().ok()
@@ -150,7 +149,14 @@ fn project_summary(input: &Value) -> Result<Value, String> {
         "counts".into(),
         fields(
             source.get("counts").ok_or_else(invalid_summary)?,
-            &["busy", "idle", "offline", "running", "queued", "runningGitHubHosted"],
+            &[
+                "busy",
+                "idle",
+                "offline",
+                "running",
+                "queued",
+                "runningGitHubHosted",
+            ],
             count,
         )?,
     );
@@ -374,7 +380,7 @@ mod tests {
         let cache = MonitorCache::default();
         std::thread::scope(|scope| {
             let cache = &cache;
-            let writer = scope.spawn(|| {
+            let writer = scope.spawn(move || {
                 for _ in 0..100 {
                     let value = json!({
                         "counts": {"running": 1}, "coverage": {"jobs": true}

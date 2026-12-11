@@ -98,10 +98,9 @@ function paintNotice() {
   }
   // Presentation-only: display can change locales; native values cannot.
   node.textContent = cardNoticeText(cardLanguage, lastNotice);
-  // Preserve the full localized message for non-Git notices without
-  // reserving more space or adding raw Git output to the card.
-  if (lastNotice.kind === "git") node.removeAttribute("title");
-  else node.title = node.textContent;
+  // Keep the full text in the live region for assistive technology,
+  // without opening an uncontrolled browser tooltip.
+  node.removeAttribute("title");
   node.hidden = false;
 }
 function presentNotice() {

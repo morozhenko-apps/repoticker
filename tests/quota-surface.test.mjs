@@ -163,7 +163,9 @@ test("card notices remain inline and bounded while long tooltip diagnostics wrap
   const card = read("../apps/desktop/ui/app.mjs");
   const paint = card.slice(card.indexOf("function paintNotice()"), card.indexOf("function presentNotice()"));
   assert.match(paint, /node\.textContent = cardNoticeText\(cardLanguage, lastNotice\)/);
-  assert.match(paint, /if \(lastNotice\.kind === "git"\) node\.removeAttribute\("title"\);\s*else node\.title = node\.textContent;/);
+  assert.match(paint, /node\.textContent = cardNoticeText\(cardLanguage, lastNotice\);[\s\S]*node\.removeAttribute\("title"\)/);
+  assert.doesNotMatch(paint, /\.title\s*=|setAttribute\("title"/);
+  assert.match(read("../apps/desktop/ui/index.html"), /id="notice" role="status" aria-live="polite"/);
   assert.match(paint, /node\.hidden = true;\s*node\.textContent = "";\s*node\.removeAttribute\("title"\)/);
   for (const selector of [
     /\.quota-title \{([^}]+)\}/,

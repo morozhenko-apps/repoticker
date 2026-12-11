@@ -208,7 +208,7 @@ fn default_language() -> String {
     "en".into()
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct RepoSummary {
     path: String,
     name: String,
@@ -254,6 +254,7 @@ struct GitProgress {
     total: usize,
     phase: String,
     status: Option<String>,
+    repository: Option<RepoSummary>,
 }
 
 fn notify_progress(
@@ -264,6 +265,7 @@ fn notify_progress(
     total: usize,
     phase: &str,
     status: Option<&str>,
+    repository: Option<&RepoSummary>,
 ) {
     let _ = app.emit(
         "repoticker-git-progress",
@@ -274,6 +276,7 @@ fn notify_progress(
             total,
             phase: phase.to_owned(),
             status: status.map(str::to_owned),
+            repository: repository.cloned(),
         },
     );
 }
@@ -351,6 +354,30 @@ fn present(repo: RepoSnapshot) -> RepoSummary {
     }
 }
 
+fn present_with_fetch_state(
+    state: &RemoteFetchState,
+    path: &std::path::Path,
+    status: RepoSnapshot,
+) -> Result<RepoSummary, String> {
+    let mut summary = present(status);
+    if let Some(inaccessible) = state.known(path)? {
+        summary.fetch_required = true;
+        summary.remote_unavailable = inaccessible;
+    }
+    Ok(summary)
+}
+
+fn inspect_completed_repository(
+    state: &RemoteFetchState,
+    path: &std::path::Path,
+) -> Result<Option<RepoSummary>, String> {
+    // Inspection failure is unknown, not a clean branch or a new operation failure.
+    git::inspect(path)
+        .ok()
+        .map(|status| present_with_fetch_state(state, path, status))
+        .transpose()
+}
+
 fn scan(app: &AppHandle) -> Result<Snapshot, String> {
     let _scan = startup_diagnostics::Span::new("git.scan_total");
     let config = read_config(app)?;
@@ -364,12 +391,11 @@ fn scan(app: &AppHandle) -> Result<Snapshot, String> {
         for (path, result) in git::inspect_all(repositories) {
             match result {
                 Ok(status) => {
-                    let mut summary = present(status);
-                    if let Some(inaccessible) = app.state::<RemoteFetchState>().known(&path)? {
-                        summary.fetch_required = true;
-                        summary.remote_unavailable = inaccessible;
-                    }
-                    summaries.push(summary);
+                    summaries.push(present_with_fetch_state(
+                        &app.state::<RemoteFetchState>(),
+                        &path,
+                        status,
+                    )?);
                 }
                 Err(err) => errors.push(format!("{}: {err}", path.display())),
             }
@@ -518,7 +544,7 @@ fn execute(
         })
         .collect();
     let total = targets.len();
-    notify_progress(app, operation, "", 0, total, "begin", None);
+    notify_progress(app, operation, "", 0, total, "begin", None, None);
 
     if operation == "fetch" {
         // At most four independent repositories in flight. Repeated fetches
@@ -531,7 +557,11 @@ fn execute(
                     &path,
                     cancellation.as_ref().expect("active Fetch token"),
                 );
-                (path, outcome)
+                let state = app.state::<RemoteFetchState>();
+                let summary = state
+                    .record(&path, &outcome)
+                    .and_then(|_| inspect_completed_repository(&state, &path));
+                (path, outcome, summary)
             },
             |path, already_done, _| {
                 notify_progress(
@@ -542,9 +572,10 @@ fn execute(
                     total,
                     "start",
                     None,
+                    None,
                 );
             },
-            |(path, outcome), done, _| {
+            |(path, outcome, summary), done, _| {
                 notify_progress(
                     app,
                     operation,
@@ -557,22 +588,28 @@ fn execute(
                         Err(GitError(error)) if error == git::FETCH_CANCELLED => "cancelled",
                         Err(_) => "error",
                     }),
+                    summary.as_ref().ok().and_then(Option::as_ref),
                 );
             },
         );
-        for (path, outcome) in &completed {
-            app.state::<RemoteFetchState>().record(path, outcome)?;
+        for (path, outcome, summary) in completed {
+            summary?;
+            results.push(git_action_result(&path, outcome));
         }
-        results.extend(
-            completed
-                .into_iter()
-                .map(|(path, outcome)| git_action_result(&path, outcome)),
-        );
     } else {
         // Safe sync and legacy Safe pull mutate checkouts sequentially.
         for (index, path) in targets.into_iter().enumerate() {
             let display_path = path.to_string_lossy().into_owned();
-            notify_progress(app, operation, &display_path, index, total, "start", None);
+            notify_progress(
+                app,
+                operation,
+                &display_path,
+                index,
+                total,
+                "start",
+                None,
+                None,
+            );
             let result = if app.state::<RemoteFetchState>().known(&path)?.is_some() {
                 ActionResult {
                     path: display_path.clone(),
@@ -587,6 +624,8 @@ fn execute(
                 };
                 git_action_result(&path, outcome)
             };
+            let summary =
+                inspect_completed_repository(&app.state::<RemoteFetchState>(), &path)?;
             notify_progress(
                 app,
                 operation,
@@ -595,11 +634,12 @@ fn execute(
                 total,
                 "complete",
                 Some(&result.status),
+                summary.as_ref(),
             );
             results.push(result);
         }
     }
-    notify_progress(app, operation, "", total, total, "finish", None);
+    notify_progress(app, operation, "", total, total, "finish", None, None);
     Ok(results)
 }
 

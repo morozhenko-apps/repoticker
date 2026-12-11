@@ -336,7 +336,9 @@ async function excludeFromCard(path) {
         }
         updateActionState();
       },
-      refresh
+      // Invalidate any pre-exclusion scan, but do not keep Git buttons
+      // disabled while independent local inspection finishes.
+      refresh: () => { void refresh(); }
     });
   } finally {
     busy = false;

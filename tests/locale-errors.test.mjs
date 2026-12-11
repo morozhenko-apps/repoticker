@@ -174,7 +174,7 @@ test("card reprojects typed raw and Git-operation notices on locale changes", ()
     card.indexOf("function addText("));
   assert.match(paint, /node\.textContent = cardNoticeText\(cardLanguage, lastNotice\)/);
   assert.match(paint, /lastNotice = \{ kind: "native", message: String\(message\) \}/);
-  assert.match(paint, /lastNotice = \{ kind: "git", count, message: String\(message\) \}/);
+  assert.match(paint, /lastNotice = \{ kind: "git", count, message: "" \}/);
   assert.match(paint, /lastNotice = null;\s*paintNotice\(\)/);
   assert.match(paint, /if \(lastNotice === null\) \{\s*node\.hidden = true;/);
   const locale = card.slice(card.indexOf("function setCardLanguage("),
@@ -183,7 +183,8 @@ test("card reprojects typed raw and Git-operation notices on locale changes", ()
   assert.ok(locale.indexOf("cardLanguage = next") < locale.indexOf("paintNotice()"));
   const consume = card.slice(card.indexOf("function consumeResults("),
     card.indexOf("async function cancelActiveFetch("));
-  assert.match(consume, /showGitOperationErrors\(errors\.length, errors\[0\]\.message\)/);
+  assert.match(consume, /showGitOperationErrors\(errors\.length\)/);
+  assert.doesNotMatch(consume, /errors\[0\]\.message/);
   assert.doesNotMatch(consume, /showError\(cardText\(/);
   assert.doesNotMatch(paint, /invoke\(|github_api_get|fetch\(/);
 });

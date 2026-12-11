@@ -12,6 +12,7 @@ import { githubFailureMessage } from "./github-errors.mjs";
 import { localizedKnownError } from "./locale-errors.mjs";
 import { repoRowIndicator } from "./repo-row-indicator.mjs";
 import { disableBrowserContextMenu } from "./browser-context-menu.mjs";
+import { createNoticeLifetime, excludeConfirmedRepository, withoutRepository } from "./card-interactions.mjs";
 
 disableBrowserContextMenu(document);
 
@@ -86,6 +87,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let lastNotice = null;
+const noticeLifetime = createNoticeLifetime(() => clearError());
 function paintNotice() {
   const node = byId("notice");
   if (lastNotice === null) {
@@ -97,22 +99,35 @@ function paintNotice() {
   node.textContent = cardNoticeText(cardLanguage, lastNotice);
   node.hidden = false;
 }
+function presentNotice() {
+  if (view === "compact") resetQuota();
+  paintNotice();
+  noticeLifetime.arm();
+}
 function showError(message) {
   lastNotice = { kind: "native", message: String(message) };
-  paintNotice();
+  presentNotice();
 }
 function showResizeError(message) {
   lastNotice = { kind: "resize", message: String(message) };
-  paintNotice();
+  presentNotice();
 }
-function showGitOperationErrors(count, message) {
-  lastNotice = { kind: "git", count, message: String(message) };
-  paintNotice();
+function showGitOperationErrors(count) {
+  // Repository-specific state stays in the row; never display raw Git stderr.
+  lastNotice = { kind: "git", count, message: "" };
+  presentNotice();
 }
 function clearError() {
+  noticeLifetime.clear();
   lastNotice = null;
   paintNotice();
 }
+document.addEventListener("pointerdown", () => {
+  if (lastNotice !== null) clearError();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && lastNotice !== null) clearError();
+});
 function addText(parent, tag, value, className = "") {
   const el = document.createElement(tag);
   el.textContent = String(value);
@@ -192,7 +207,11 @@ for (const [key, operation] of [
     };
     if (Object.hasOwn(nativeActions, operation)) {
       try {
-        await invoke(nativeActions[operation], { repoPath: path });
+        if (operation === "exclude_repository") {
+          await excludeFromCard(path);
+        } else {
+          await invoke(nativeActions[operation], { repoPath: path });
+        }
       } catch (error) {
         showError(error);
       }
@@ -287,6 +306,42 @@ function makeRepoRow(repo) {
   button.setAttribute("aria-controls", "repo-menu");
   button.addEventListener("click", () => showRepoMenu(button, repo.path));
   return row;
+}
+
+async function excludeFromCard(path) {
+  if (busy || (progress && progress.phase !== "finish")) return;
+  busy = true;
+  updateActionState();
+  try {
+    await excludeConfirmedRepository(path, {
+      persist: repoPath => invoke("exclude_repository", { repoPath }),
+      remove: repoPath => {
+        const previousCount = snapshot.repositories.length;
+        snapshot = withoutRepository(snapshot, repoPath);
+        const list = byId("repo-list");
+        for (const row of list.querySelectorAll(".repo-row")) {
+          if (row.dataset.repoPath === repoPath) row.remove();
+        }
+        if (!snapshot.repositories.length) {
+          list.replaceChildren();
+          addText(list, "p", snapshot.roots?.length
+            ? cardText(cardLanguage, "noValidRepos")
+            : cardText(cardLanguage, "addRoot"), "empty");
+        }
+        if (lastNotice?.kind === "git") clearError();
+        if (view === "repos" && previousCount !== snapshot.repositories.length) {
+          void invoke("set_card_view", {
+            view: "repos", repositoryCount: snapshot.repositories.length
+          }).catch(showError);
+        }
+        updateActionState();
+      },
+      refresh
+    });
+  } finally {
+    busy = false;
+    updateActionState();
+  }
 }
 
 function updateActionState() {
@@ -538,6 +593,7 @@ function render(next) {
   setCardLanguage(authoritativeSavedLocale ?? next.language);
   renderMonitorMetrics(next.runner_state);
   const list = byId("repo-list");
+  const scrollTop = list.scrollTop;
   list.replaceChildren();
   if (!next.repositories.length) {
     addText(list, "p", next.roots?.length
@@ -546,6 +602,7 @@ function render(next) {
   } else {
     for (const repo of next.repositories) list.append(makeRepoRow(repo));
   }
+  list.scrollTop = scrollTop;
   updateActionState();
   if (next.errors?.length) showError(next.errors[0]);
 }
@@ -597,7 +654,7 @@ function consumeResults(results) {
   // or a duplicate "N fetched" line. Real Git state is the success indicator.
   const errors = results.filter(item => item.status === "error");
   if (errors.length) {
-    showGitOperationErrors(errors.length, errors[0].message);
+    showGitOperationErrors(errors.length);
   }
 }
 async function cancelActiveFetch() {
@@ -729,6 +786,7 @@ window.__TAURI__?.event?.listen?.("repoticker-git-progress", event => {
 window.__TAURI__?.event?.listen?.("repoticker-card-hidden", () => {
   hideRepoMenus();
   cardVisible = false;
+  clearError();
   cancelAutoHide();
   resetQuota();
   stopDragging();

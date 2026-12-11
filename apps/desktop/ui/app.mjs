@@ -13,6 +13,7 @@ import { localizedKnownError } from "./locale-errors.mjs";
 import { repoRowIndicator } from "./repo-row-indicator.mjs";
 import { disableBrowserContextMenu } from "./browser-context-menu.mjs";
 import { createNoticeLifetime, excludeConfirmedRepository, withoutRepository } from "./card-interactions.mjs";
+import { createRepositoryUpdates } from "./repository-updates.mjs";
 
 disableBrowserContextMenu(document);
 
@@ -40,6 +41,7 @@ let firstMonitorReady = false;
 let monitorRevision = 0;
 let monitorRequest = 0;
 let snapshot = emptySnapshot;
+const repositoryUpdates = createRepositoryUpdates();
 let cardLanguage = "en";
 let authoritativeSavedLocale = null;
 let lastMetricStatus = compactStatus(null);
@@ -621,12 +623,14 @@ const refreshSnapshot = createScanRefreshQueue({
   // The projection keeps newer remote-only metrics while local Git is read.
   scan: async () => {
     const revision = monitorRevision;
+    const gitRevision = repositoryUpdates.revision();
     const next = await invoke("get_snapshot");
-    return { revision, next };
+    return { revision, next, gitRevision };
   },
-  publish: ({ revision, next }) => {
+  publish: ({ revision, next, gitRevision }) => {
     postGitRefreshPending = false;
-    render(reconcileScanPresentation(next, snapshot, revision, monitorRevision));
+    render(repositoryUpdates.reconcile(
+      reconcileScanPresentation(next, snapshot, revision, monitorRevision), gitRevision));
     if (!firstSnapshotReady) {
       firstSnapshotReady = true;
       traceStartup("card.snapshot_ready");
@@ -775,6 +779,17 @@ window.__TAURI__?.event?.listen?.("repoticker-git-progress", event => {
     progress.active.delete(payload.path);
     progress.done.add(payload.path);
     if (payload.status === "error") progress.errors.add(payload.path);
+    snapshot = repositoryUpdates.complete(snapshot, payload.path, payload.repository ?? null);
+    const repo = snapshot.repositories.find(item => item.path === payload.path);
+    // Keep the existing DOM row, focus and drawer scroll position.
+    if (repo) {
+      for (const row of document.querySelectorAll(".repo-row")) {
+        if (row.dataset.repoPath !== repo.path) continue;
+        row.querySelector(".repo-branch").textContent = repo.branch;
+        paintCiIndicator(row, repo);
+        break;
+      }
+    }
   }
   if (payload.phase === "finish") {
     postGitRefreshPending = true;

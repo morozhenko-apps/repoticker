@@ -624,8 +624,7 @@ fn execute(
                 };
                 git_action_result(&path, outcome)
             };
-            let summary =
-                inspect_completed_repository(&app.state::<RemoteFetchState>(), &path)?;
+            let summary = inspect_completed_repository(&app.state::<RemoteFetchState>(), &path)?;
             notify_progress(
                 app,
                 operation,

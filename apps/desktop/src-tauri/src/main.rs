@@ -593,7 +593,7 @@ fn execute(
             },
         );
         for (path, outcome, summary) in completed {
-            summary?;
+            let _ = summary?;
             results.push(git_action_result(&path, outcome));
         }
     } else {

@@ -100,7 +100,9 @@ test("desktop routes only full local snapshots through single-flight queue", () 
   assert.ok(end > start);
   const section = app.slice(start, end);
   assert.match(section, /scan: async \(\) => \{[\s\S]*invoke\("get_snapshot"\)/);
-  assert.match(section, /const revision = monitorRevision;[\s\S]*return \{ revision, next \}/);
+  assert.match(section, /const revision = monitorRevision;[\s\S]*return \{ revision, next, gitRevision \}/);
+  assert.match(section, /const gitRevision = repositoryUpdates\.revision\(\)/);
+  assert.match(section, /render\(repositoryUpdates\.reconcile\(/);
   assert.match(section, /reconcileScanPresentation\(next, snapshot, revision, monitorRevision\)/);
   assert.match(section, /function refresh\(\) \{\s*return refreshSnapshot\(\)/);
   assert.match(app, /await refresh\(\)/, "manual operations retain an authoritative post-action rescan");

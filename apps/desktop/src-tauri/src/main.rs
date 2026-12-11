@@ -17,6 +17,7 @@ mod relay_endpoint;
 mod relay_secret;
 mod relay_transport;
 mod startup_diagnostics;
+mod tls_policy;
 mod tray_i18n;
 #[cfg(target_os = "windows")]
 mod windows_geometry;
@@ -1335,7 +1336,10 @@ async fn exclude_repository(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let operation = app.state::<OperationLock>();
-        let _guard = operation.0.lock().map_err(|_| "Git operation lock poisoned")?;
+        let _guard = operation
+            .0
+            .lock()
+            .map_err(|_| "Git operation lock poisoned")?;
         if app.state::<ShutdownSignal>().is_requested() {
             return Err("RepoTicker is shutting down".into());
         }
@@ -1362,9 +1366,10 @@ async fn exclude_repository(
             if child {
                 // A singular context action must not silently hide another
                 // checkout with the same basename under a different root.
-                if repositories.iter().any(|path| {
-                    path != &selected && path.file_name() == selected.file_name()
-                }) {
+                if repositories
+                    .iter()
+                    .any(|path| path != &selected && path.file_name() == selected.file_name())
+                {
                     return Err("Duplicate enrolled folder name. Use Settings.".into());
                 }
                 let name = selected
@@ -1373,8 +1378,8 @@ async fn exclude_repository(
                     .ok_or("Repository path cannot be represented as UTF-8")?;
                 let mut ignored = config.ignored_child_names.clone();
                 ignored.push(name.to_owned());
-                config.ignored_child_names =
-                    git::validate_ignored_child_names(ignored).map_err(|error| error.to_string())?;
+                config.ignored_child_names = git::validate_ignored_child_names(ignored)
+                    .map_err(|error| error.to_string())?;
             }
             if explicit {
                 config
@@ -2027,6 +2032,7 @@ fn configure_gdk_for_native_wayland() {
 }
 
 fn main() {
+    tls_policy::initialize();
     startup_diagnostics::initialize();
     #[cfg(target_os = "linux")]
     configure_gdk_for_native_wayland();

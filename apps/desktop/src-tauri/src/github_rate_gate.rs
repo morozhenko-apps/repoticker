@@ -60,7 +60,9 @@ impl GitHubRateGate {
             }
         }
         let remaining = match *budget {
-            Some(previous) if previous.generation == generation && previous.reset_at == reset_at => {
+            Some(previous)
+                if previous.generation == generation && previous.reset_at == reset_at =>
+            {
                 remaining.min(previous.remaining)
             }
             _ => remaining,

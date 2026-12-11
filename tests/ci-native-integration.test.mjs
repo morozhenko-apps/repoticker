@@ -311,7 +311,9 @@ test("Given incomplete job coverage When CI status would otherwise be present Th
   const previous = app.calls.filter(call => call.command === "github_api_get").length;
   await app.refresh(true, "tasks");
   assert.equal(app.calls.filter(call => call.command === "github_api_get").length, previous);
-  assert.equal(app.ciStatuses.at(-1), null);
+  const retained = app.ciStatuses.at(-1);
+  assert.equal(retained.outcomes.get("team/repo"), "failure");
+  assert.equal(retained.stale.get("team/repo"), "rate_limited");
   assert.equal(app.calls.filter(call => call.command === "ci_run_notify").length, 0);
 });
 

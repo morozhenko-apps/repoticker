@@ -82,7 +82,7 @@ export async function collectForAccount({
   );
   const missingSelection = selectedRepositories.length > 0 && !repos.complete;
   if (!repos.items.length && !missingSelection) {
-    return { state: null, reason: "No accessible repositories for " + install.name + "." };
+    return { state: null, reason: "No accessible repositories." };
   }
   const previous = previousState?.scope?.organization === install.name &&
     JSON.stringify(previousState?.scope?.repositories) === JSON.stringify(repos.items)
@@ -94,6 +94,7 @@ export async function collectForAccount({
     kind: missingSelection && !repos.items.length ? "runners" : kind,
     previousState: previous,
   });
+  if (!state || !Array.isArray(state.errors)) throw Error("Invalid monitor collection.");
   if (!repos.complete && kind !== "runners") {
     // The repository inventory is not exhaustive: the entire task
     // group is unknown, including lane confidence and observed counts.

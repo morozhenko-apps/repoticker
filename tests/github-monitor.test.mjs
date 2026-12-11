@@ -670,10 +670,18 @@ test("revoked selected repository never fabricates complete job counts", async (
   let collected = false;
   const result = await collectForAccount({
     get, selected: "team", selectedRepositories: ["team/one", "team/revoked"],
-    collect: async () => { collected = true; }
+    collect: async ({ repositories }) => {
+      collected = true;
+      assert.deepEqual(repositories, ["team/one"]);
+      return { counts: { running: 0, queued: 0, idle: 2 },
+        coverage: { jobs: true, runners: true }, errors: [] };
+    }
   });
-  assert.equal(collected, false);
-  assert.equal(result.state, null);
+  assert.equal(collected, true);
+  assert.equal(result.state.counts.running, null);
+  assert.equal(result.state.coverage.jobs, false);
+  assert.equal(result.state.counts.idle, 2);
+  assert.equal(result.state.coverage.runners, true);
   assert.match(result.reason, /unavailable/);
 });
 

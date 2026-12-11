@@ -151,13 +151,20 @@ test("localized billing diagnostics are not needlessly clamped before native siz
 });
 
 
-test("long locale diagnostics wrap within bounded card and tooltip instead of horizontal cropping", () => {
+test("card notices remain inline and bounded while long tooltip diagnostics wrap", () => {
   const cardCss = read("../apps/desktop/ui/style.css");
   const cardNotice = cardCss.match(/#notice \{([^}]+)\}/)?.[1] ?? "";
-  assert.match(cardNotice, /overflow-y: auto/);
-  assert.match(cardNotice, /max-height: 82px/);
-  assert.match(cardNotice, /overflow-wrap: anywhere/);
-  assert.match(cardNotice, /white-space: normal/);
+  assert.match(cardNotice, /flex: 0 0 25px/);
+  assert.match(cardNotice, /max-height: 25px/);
+  assert.match(cardNotice, /overflow: hidden/);
+  assert.match(cardNotice, /white-space: nowrap/);
+  assert.match(cardNotice, /text-overflow: ellipsis/);
+  assert.doesNotMatch(cardNotice, /position: absolute|z-index/);
+  const card = read("../apps/desktop/ui/app.mjs");
+  const paint = card.slice(card.indexOf("function paintNotice()"), card.indexOf("function presentNotice()"));
+  assert.match(paint, /node\.textContent = cardNoticeText\(cardLanguage, lastNotice\)/);
+  assert.match(paint, /if \(lastNotice\.kind === "git"\) node\.removeAttribute\("title"\);\s*else node\.title = node\.textContent;/);
+  assert.match(paint, /node\.hidden = true;\s*node\.textContent = "";\s*node\.removeAttribute\("title"\)/);
   for (const selector of [
     /\.quota-title \{([^}]+)\}/,
     /\.quota-content > \.quota-message \{([^}]+)\}/,

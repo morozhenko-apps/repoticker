@@ -36,7 +36,7 @@ GitHub API input/output is restricted to approved endpoints and bounded data. Pe
 
 ## Post-quantum transport readiness
 
-Native WebSocket transport currently selects the Rustls ring provider when no default provider is installed. This does not guarantee post-quantum key exchange. The presence of an AWS-LC dependency in the lockfile does not prove which provider or TLS key-exchange group was negotiated. Before claiming post-quantum transport readiness, validate a supported hybrid ML-KEM key exchange on both GitHub HTTPS and the optional relay, including fallback behavior. Local Git HTTPS/SSH transport depends on the installed Git and SSH clients. Webhook HMAC-SHA256 authentication is distinct from transport encryption.
+Native HTTPS and WSS must use a consistent Rustls provider that prefers hybrid ML-KEM key exchange while preserving certificate and hostname verification and compatibility with classical-only servers. Provider configuration alone does not establish a negotiated post-quantum session. Verify actual TLS negotiation on both supported transports before making readiness claims. Local Git HTTPS/SSH transport depends on the installed Git and SSH clients. Webhook HMAC-SHA256 authentication is distinct from transport encryption.
 
 ## Local state and external services
 

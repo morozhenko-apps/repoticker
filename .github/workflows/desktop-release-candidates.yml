@@ -51,7 +51,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version '=2.13.0' --locked
+        run: python3 scripts/install_tauri_cli.py
       - name: Build Linux distributions
         working-directory: apps/desktop/src-tauri
         run: cargo tauri build --bundles deb,appimage -- --locked
@@ -91,7 +91,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version '=2.13.0' --locked
+        run: python scripts/install_tauri_cli.py
       - name: Build installer
         working-directory: apps/desktop/src-tauri
         run: cargo tauri build --bundles nsis -- --locked
@@ -231,8 +231,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dpkg-dev gnupg gpgv
           python3 -m venv "$RUNNER_TEMP/release-python"
-          "$RUNNER_TEMP/release-python/bin/pip" install --no-cache-dir \
+          "$RUNNER_TEMP/release-python/bin/pip" install --no-cache-dir --no-deps \
             -r scripts/requirements-release.txt
+          "$RUNNER_TEMP/release-python/bin/python" -m pip check
           umask 077
           mkdir -p "$RUNNER_TEMP/private/gnupg"
           chmod 700 "$RUNNER_TEMP/private/gnupg"

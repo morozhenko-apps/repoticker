@@ -60,11 +60,18 @@ jobs:
           python3 scripts/release_assets.py collect --source target/release/bundle --target "$RUNNER_TEMP/linux" --platform linux --version "$VERSION"
           cd "$RUNNER_TEMP/linux"
           sha256sum -c ./*.sha256
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/release_manifest.py platform --root "$RUNNER_TEMP" --platform linux --version "$VERSION" --revision "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         id: transfer
         with:
           name: repoticker-linux
-          path: ${{ runner.temp }}/linux/*
+          path: |
+            ${{ runner.temp }}/linux/repoticker_${{ needs.validate.outputs.version }}_amd64.deb
+            ${{ runner.temp }}/linux/repoticker_${{ needs.validate.outputs.version }}_amd64.deb.sha256
+            ${{ runner.temp }}/linux/RepoTicker-${{ needs.validate.outputs.version }}-linux-x64.AppImage
+            ${{ runner.temp }}/linux/RepoTicker-${{ needs.validate.outputs.version }}-linux-x64.AppImage.sha256
+            ${{ runner.temp }}/linux/part.json
           if-no-files-found: error
           retention-days: 1
   windows:
@@ -90,11 +97,16 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           python scripts/release_assets.py collect --source target/release/bundle --target "$env:RUNNER_TEMP/windows" --platform windows --version "$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/release_manifest.py platform --root "$env:RUNNER_TEMP" --platform windows --version "$env:VERSION" --revision (git rev-parse HEAD)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         id: transfer
         with:
           name: repoticker-windows
-          path: ${{ runner.temp }}/windows/*
+          path: |
+            ${{ runner.temp }}/windows/RepoTicker-Setup-${{ needs.validate.outputs.version }}-win-x64.exe
+            ${{ runner.temp }}/windows/RepoTicker-Setup-${{ needs.validate.outputs.version }}-win-x64.exe.sha256
+            ${{ runner.temp }}/windows/part.json
           if-no-files-found: error
           retention-days: 1
   macos:
@@ -104,8 +116,56 @@ jobs:
     steps:
       - run: echo "macOS intentionally disabled"
 
-  publish:
+  build-gate:
     needs: [validate, linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      manifest_id: ${{ steps.transfer.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.manifest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact_id }}
+          path: ${{ runner.temp }}/release/linux
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.windows.outputs.artifact_id }}
+          path: ${{ runner.temp }}/release/windows
+          merge-multiple: true
+      - name: Freeze verified release manifest
+        id: manifest
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          LINUX_ID: ${{ needs.linux.outputs.artifact_id }}
+          WINDOWS_ID: ${{ needs.windows.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/release-manifest"
+          python3 scripts/release_manifest.py create \
+            --root "$RUNNER_TEMP/release" --manifest "$RUNNER_TEMP/release-manifest/manifest.json" \
+            --version "$VERSION" --revision "$(git rev-parse HEAD)" \
+            --run-id "$GITHUB_RUN_ID" --linux-id "$LINUX_ID" --windows-id "$WINDOWS_ID"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/release-manifest/manifest.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        id: transfer
+        with:
+          name: repoticker-manifest
+          path: ${{ runner.temp }}/release-manifest/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Clean local gate files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/release" "$RUNNER_TEMP/release-manifest"
+
+  publish:
+    needs: [validate, linux, windows, build-gate]
     environment: apt-release
     runs-on: ubuntu-24.04
     timeout-minutes: 65
@@ -140,6 +200,24 @@ jobs:
           artifact-ids: ${{ needs.windows.outputs.artifact_id }}
           path: ${{ runner.temp }}/release/windows
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-gate.outputs.manifest_id }}
+          path: ${{ runner.temp }}/release-manifest
+          merge-multiple: true
+      - name: Verify frozen manifest and exact package bytes
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          LINUX_ID: ${{ needs.linux.outputs.artifact_id }}
+          WINDOWS_ID: ${{ needs.windows.outputs.artifact_id }}
+          MANIFEST_SHA: ${{ needs.build-gate.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_manifest.py verify \
+            --root "$RUNNER_TEMP/release" --manifest "$RUNNER_TEMP/release-manifest/manifest.json" \
+            --sha "$MANIFEST_SHA" --version "$VERSION" --revision "$(git rev-parse HEAD)" \
+            --run-id "$GITHUB_RUN_ID" --linux-id "$LINUX_ID" --windows-id "$WINDOWS_ID"
       - name: Check required environment and install tooling
         shell: bash
         run: |
@@ -206,11 +284,11 @@ jobs:
           if [[ -d "$RUNNER_TEMP/private/gnupg" ]]; then
             gpgconf --homedir "$RUNNER_TEMP/private/gnupg" --kill gpg-agent || true
           fi
-          rm -rf -- "$RUNNER_TEMP/private" "$RUNNER_TEMP/release" "$RUNNER_TEMP/apt" "$RUNNER_TEMP/release-python"
+          rm -rf -- "$RUNNER_TEMP/private" "$RUNNER_TEMP/release" "$RUNNER_TEMP/apt" "$RUNNER_TEMP/release-python" "$RUNNER_TEMP/release-manifest"
           rm -f -- "$RUNNER_TEMP/publication-receipt.json" "$RUNNER_TEMP/repoticker-latest-publish.json"
 
   github-release:
-    needs: [validate, publish]
+    needs: [validate, linux, windows, build-gate, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -220,10 +298,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-gate.outputs.manifest_id }}
+          path: ${{ runner.temp }}/release-manifest
+          merge-multiple: true
       - name: Reconcile and verify text-only GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
+          LINUX_ID: ${{ needs.linux.outputs.artifact_id }}
+          WINDOWS_ID: ${{ needs.windows.outputs.artifact_id }}
+          MANIFEST_SHA: ${{ needs.build-gate.outputs.manifest_sha256 }}
         run: |
           set -euo pipefail
           revision="$(git rev-parse HEAD)"
@@ -232,10 +318,17 @@ jobs:
           test "$revision" = "$(git rev-parse origin/main^{commit})"
           git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           test "$revision" = "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")"
+          python3 scripts/release_manifest.py metadata \
+            --manifest "$RUNNER_TEMP/release-manifest/manifest.json" \
+            --sha "$MANIFEST_SHA" --version "$VERSION" --revision "$revision" \
+            --run-id "$GITHUB_RUN_ID" --linux-id "$LINUX_ID" --windows-id "$WINDOWS_ID"
           python3 scripts/github_release.py publish --version "$VERSION" --revision "$revision"
+      - name: Clean local metadata delivery files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/release-manifest"
 
   cleanup:
-    needs: [validate, linux, windows, publish, github-release]
+    needs: [validate, linux, windows, build-gate, publish, github-release]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -252,6 +345,7 @@ jobs:
           RECEIPT_BASE64: ${{ needs.publish.outputs.receipt }}
           LINUX_ARTIFACT_ID: ${{ needs.linux.outputs.artifact_id }}
           WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
+          MANIFEST_ARTIFACT_ID: ${{ needs.build-gate.outputs.manifest_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail

@@ -83,8 +83,19 @@ Keep explicit, aligned Rust and Node toolchain versions and an exact
 locked Tauri CLI version across acceptance and release workflows.
 Review compatible upgrades deliberately rather than allowing a mutable
 action or a broad CLI version range to change the build without review.
-The CLI's independent lock graph, system packages and external bundlers
-remain separate dependency-audit scopes.
+Use the same checked Tauri CLI installer for acceptance and release. It
+downloads the exact registry source archive, verifies its digest and original
+lockfile, applies the reviewed lockfile-only patch, verifies the patched
+digest, and installs the local source with Cargo's locked mode. Fail closed
+on mismatches; never fall back to an unreviewed resolution. A CLI upgrade
+requires a new archive and lockfile review, compatible dependency updates,
+and native candidate validation. Remaining upstream findings must be assessed
+against the enabled package formats and tracked privately.
+The relay build uses a committed npm lockfile, `npm ci` and the installed
+local Wrangler binary; no implicit npx installation. Keep publication Python
+requirements fully version-pinned and validate the installed dependency graph.
+The CLI, npm/Python graphs, system packages and external bundlers remain
+separate audit scopes.
 
 ## Compatible native dependency maintenance
 Keep Cargo lock changes compatible with current manifests, features and

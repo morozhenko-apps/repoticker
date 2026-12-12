@@ -77,6 +77,15 @@ class CIPolicyTests(unittest.TestCase):
                             if 'cargo install tauri-cli' in line:
                                 self.assertIn("cargo install tauri-cli --version '=2.13.0' --locked", line)
 
+    def test_GivenRelayLockCandidate_WhenFormattingRuns_ThenRustfmtIsInstalled(self):
+        job = workflow('relay-lock-candidate.yml')['jobs']['resolve']
+        tools = [s for s in job['steps']
+                 if s.get('uses', '').startswith('dtolnay/rust-toolchain@')]
+        self.assertEqual(len(tools), 1)
+        self.assertIn('rustfmt', tools[0]['with']['components'].split(','))
+        self.assertTrue(any('cargo fmt --all' in s.get('run', '')
+                            for s in job['steps']))
+
     def run_gate(self, values):
         self.assertEqual(len(self.gate['steps']), 1)
         return subprocess.run(['bash','-c',self.gate['steps'][0]['run']], env={**os.environ,**values},

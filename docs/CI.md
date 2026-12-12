@@ -76,6 +76,16 @@ Native acceptance is separate from the successful Rust compile and unit-test gat
 
 The Windows NSIS candidate depends on Tauri's verified external NSIS toolchain download. An upstream HTTP 5xx is a packaging dependency failure, not a proven application defect. Preserve Tauri's tool verification, the full NSIS build, required checksums, provenance sidecars, and fail-closed artifact upload conditions. Investigate persistent download failures rather than using unverified mirrors or skipping the packaging gate. Unpublished candidate validation never authorizes publishing or changing release branches.
 
+## Build toolchain integrity
+
+External GitHub Actions must reference reviewed full commit SHAs.
+Keep explicit, aligned Rust and Node toolchain versions and an exact
+locked Tauri CLI version across acceptance and release workflows.
+Review compatible upgrades deliberately rather than allowing a mutable
+action or a broad CLI version range to change the build without review.
+The CLI's independent lock graph, system packages and external bundlers
+remain separate dependency-audit scopes.
+
 ## Compatible native dependency maintenance
 Keep Cargo lock changes compatible with current manifests, features and
 application contracts. Use complete exact-source Preflight and re-audit the

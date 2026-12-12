@@ -326,9 +326,10 @@ class PublicationFixture(unittest.TestCase):
         self.assertNotIn("latest.json", mutable)
 
     def offline_publication(self, fail_latest=False, fail_at=None,
-                            inject_latest=False, compete_pointer=False):
+                            inject_latest=False, compete_pointer=False, client=None,
+                            reject=None):
         """Emulate cloud clients while running real upload/publish ordering."""
-        client = UploadSafetyTests.FakeS3()
+        client = client if client is not None else UploadSafetyTests.FakeS3()
         boto = ModuleType("boto3")
         boto.client = lambda *args, **kwargs: client
         config = ModuleType("botocore.config")
@@ -370,7 +371,7 @@ class PublicationFixture(unittest.TestCase):
             expected_error = ("last-pointer" if fail_latest else
                               "staged readback" if fail_at else
                               "existing latest manifest" if inject_latest else
-                              "Concurrent latest pointer" if compete_pointer else None)
+                              "Concurrent latest pointer" if compete_pointer else reject)
             if expected_error:
                 with self.assertRaisesRegex(ValueError, expected_error):
                     release.publish(self.bundle, self.apt, VERSION, COMMIT, 51,
@@ -379,6 +380,140 @@ class PublicationFixture(unittest.TestCase):
                 release.publish(self.bundle, self.apt, VERSION, COMMIT, 51,
                                 destination, "a" * 32, "test-key", "test-secret")
         return client, seen, destination
+
+    def put_remote(self, client, key, data):
+        client.objects[release.PREFIX + key] = (data, {"sha256": sha(data)})
+
+    def candidate_pointer(self):
+        immutable, _, _ = self.planned()
+        return release.latest_manifest(immutable, VERSION, COMMIT)
+
+    def test_newer_pointer_blocks_all_writes(self):
+        client = UploadSafetyTests.FakeS3()
+        newer = json.dumps(self.candidate_pointer()).replace(VERSION, "0.2.0").encode()
+        self.put_remote(client, "latest.json", newer)
+        _, _, receipt = self.offline_publication(client=client, reject="newer updater version")
+        self.assertEqual(client.writes, [])
+        self.assertFalse(receipt.exists())
+
+    def test_same_version_different_source_or_bytes_blocks_all_writes(self):
+        for field in ("commit", "sha256"):
+            with self.subTest(field=field):
+                client = UploadSafetyTests.FakeS3()
+                pointer = self.candidate_pointer()
+                if field == "commit":
+                    pointer["commit"] = "b" * 40
+                else:
+                    pointer["files"]["linux"]["deb"]["sha256"] = "f" * 64
+                self.put_remote(client, "latest.json", json.dumps(pointer).encode())
+                _, _, receipt = self.offline_publication(client=client, reject="different source or package bytes")
+                self.assertEqual(client.writes, [])
+                self.assertFalse(receipt.exists())
+
+    def test_malformed_or_corrupted_pointer_blocks_writes(self):
+        for payload, checksum in ((b'{}', sha(b'{}')), (b'{}', "f" * 64)):
+            with self.subTest(checksum=checksum):
+                client = UploadSafetyTests.FakeS3()
+                client.objects[release.PREFIX + "latest.json"] = (payload, {"sha256": checksum})
+                _, _, receipt = self.offline_publication(client=client, reject="manifest|checksum mismatch")
+                self.assertEqual(client.writes, [])
+                self.assertFalse(receipt.exists())
+
+    def test_newer_partial_apt_blocks_all_writes_even_without_latest(self):
+        plain = (self.apt / "Packages").read_bytes().replace(VERSION.encode(), b"0.2.0")
+        for key, data in (("linux/Packages", plain), ("linux/Packages.gz", gzip.compress(plain))):
+            with self.subTest(key=key):
+                client = UploadSafetyTests.FakeS3()
+                self.put_remote(client, key, data)
+                _, _, receipt = self.offline_publication(client=client, reject="newer APT version")
+                self.assertEqual(client.writes, [])
+                self.assertFalse(receipt.exists())
+
+    def test_equal_apt_version_different_deb_blocks_all_writes(self):
+        client = UploadSafetyTests.FakeS3()
+        plain = (self.apt / "Packages").read_bytes()
+        original_sha = sha((self.apt / f"repoticker_{VERSION}_amd64.deb").read_bytes()).encode()
+        self.put_remote(client, "linux/Packages", plain.replace(original_sha, b"f" * 64))
+        _, _, receipt = self.offline_publication(client=client, reject="different package bytes")
+        self.assertEqual(client.writes, [])
+        self.assertFalse(receipt.exists())
+
+    def test_committed_retry_reuses_existing_signed_metadata_without_writes(self):
+        client, _, receipt = self.offline_publication(fail_latest=True)
+        self.assertFalse(receipt.exists())
+        original = client.objects[release.PREFIX + "linux/InRelease"][0]
+        latest = Path(self.temp.name) / "repoticker-latest-publish.json"
+        latest.unlink()
+        signed = self.apt / "InRelease"
+        signed.write_bytes(signed.read_bytes().replace(b"offline-fixture-signature", b"new-signature"))
+        client.writes.clear()
+        _, seen, receipt = self.offline_publication(client=client)
+        self.assertTrue(receipt.exists())
+        self.assertEqual(client.writes, [])
+        self.assertEqual(client.objects[release.PREFIX + "linux/InRelease"][0], original)
+        self.assertEqual(seen[-1], "latest.json")
+
+    def test_partial_apt_retry_reuses_signature_and_only_commits_missing_pointer(self):
+        client, _, receipt = self.offline_publication(fail_at="linux/InRelease")
+        self.assertFalse(receipt.exists())
+        original = client.objects[release.PREFIX + "linux/InRelease"][0]
+        signed = self.apt / "InRelease"
+        signed.write_bytes(signed.read_bytes().replace(b"offline-fixture-signature", b"new-signature"))
+        client.writes.clear()
+        _, _, receipt = self.offline_publication(client=client)
+        self.assertTrue(receipt.exists())
+        self.assertEqual([key for _, key, _ in client.writes], [release.PREFIX + "latest.json"])
+        self.assertEqual(client.objects[release.PREFIX + "linux/InRelease"][0], original)
+
+    def test_committed_missing_signed_or_immutable_state_is_not_rewritten(self):
+        for key in ("linux/InRelease", f"linux/repoticker_{VERSION}_amd64.deb"):
+            with self.subTest(key=key):
+                client, _, receipt = self.offline_publication(fail_latest=True)
+                latest = Path(self.temp.name) / "repoticker-latest-publish.json"
+                latest.unlink()
+                del client.objects[release.PREFIX + key]
+                client.writes.clear()
+                self.offline_publication(client=client, reject="Committed distribution")
+                self.assertEqual(client.writes, [])
+                self.assertFalse(receipt.exists())
+
+    def test_old_apt_snapshot_can_advance_to_candidate(self):
+        client = UploadSafetyTests.FakeS3()
+        plain = (self.apt / "Packages").read_bytes().replace(VERSION.encode(), b"0.0.9")
+        self.put_remote(client, "linux/Packages", plain)
+        self.put_remote(client, "linux/Packages.gz", gzip.compress(plain))
+        older = json.dumps(self.candidate_pointer()).replace(VERSION, "0.0.9").encode()
+        self.put_remote(client, "latest.json", older)
+        _, _, receipt = self.offline_publication(client=client)
+        self.assertTrue(receipt.exists())
+        self.assertEqual(json.loads(client.objects[release.PREFIX + "latest.json"][0])["version"], VERSION)
+
+    def test_conflicting_immutable_file_blocks_every_write(self):
+        client = UploadSafetyTests.FakeS3()
+        self.put_remote(client, f"windows/RepoTicker-Setup-{VERSION}-win-x64.exe", b"conflict")
+        _, _, receipt = self.offline_publication(client=client, reject="overwrite immutable")
+        self.assertEqual(client.writes, [])
+        self.assertFalse(receipt.exists())
+
+    def test_mutable_catalog_change_after_snapshot_refuses_stale_overwrite(self):
+        client = UploadSafetyTests.FakeS3()
+        def compete(fake, key):
+            if key == release.PREFIX + "linux/Packages":
+                fake.before_put = None
+                fake.objects[key] = (b"newer writer", {"sha256": sha(b"newer writer")})
+        client.before_put = compete
+        with self.assertRaises(UploadSafetyTests.PreconditionFailed):
+            self.offline_publication(client=client)
+        self.assertEqual(client.objects[release.PREFIX + "linux/Packages"][0], b"newer writer")
+        self.assertNotIn(release.PREFIX + "latest.json", client.objects)
+
+    def test_remote_snapshot_compare_and_swap_blocks_stale_read(self):
+        client = UploadSafetyTests.FakeS3()
+        self.put_remote(client, "latest.json", b"old")
+        with patch.object(client, "get_object", side_effect=UploadSafetyTests.PreconditionFailed()):
+            with self.assertRaises(UploadSafetyTests.PreconditionFailed):
+                release.read_snapshot(client, "latest.json")
+        self.assertEqual(client.writes, [])
 
     def test_given_flat_distribution_when_flat_publication_preserves_single_binary_and_publishes_latest_last_then_contract_is_enforced(self):
         client, seen, destination = self.offline_publication()
@@ -861,8 +996,11 @@ class UploadSafetyTests(unittest.TestCase):
             self.writes.append((Bucket, Key, options))
             self.objects[Key] = (data, Metadata)
 
-        def get_object(self, Bucket, Key):
-            return {"Body": UploadSafetyTests.Body(self.objects[Key][0])}
+        def get_object(self, Bucket, Key, IfMatch=None):
+            data = self.objects[Key][0]
+            if IfMatch is not None and IfMatch != self.tag(data):
+                raise UploadSafetyTests.PreconditionFailed()
+            return {"Body": UploadSafetyTests.Body(data)}
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

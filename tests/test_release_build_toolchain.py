@@ -81,6 +81,9 @@ class BuildToolchainContract(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop-release-candidates.yml").read_text()
         self.assertIn("install --no-cache-dir --no-deps", workflow)
         self.assertIn("-m pip check", workflow)
+        preflight = (ROOT / ".github/workflows/preflight.yml").read_text()
+        self.assertIn("install --no-cache-dir --no-deps -r scripts/requirements-release.txt", preflight)
+        self.assertIn('"$RUNNER_TEMP/release-deps/bin/python" -m pip check', preflight)
 
 
 if __name__ == "__main__":

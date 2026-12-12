@@ -93,6 +93,14 @@ jobs:
       - name: Version and release metadata tests
         run: python3 -m unittest discover -s tests -p 'test_release_*.py' -v
 
+      - name: Verify the reviewed publication dependency graph
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/release-deps"
+          "$RUNNER_TEMP/release-deps/bin/pip" install --no-cache-dir --no-deps -r scripts/requirements-release.txt
+          "$RUNNER_TEMP/release-deps/bin/python" -m pip check
+          "$RUNNER_TEMP/release-deps/bin/python" -c 'import boto3, botocore'
+
       - name: CI policy and scope contracts
         run: |
           python3 -m venv "$RUNNER_TEMP/ci-policy"

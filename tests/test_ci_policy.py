@@ -59,6 +59,24 @@ class CIPolicyTests(unittest.TestCase):
             if any('cargo ' + verb in line for verb in ('test ', 'check ', 'clippy ')):
                 self.assertIn('--locked', line)
 
+    def test_GivenAllWorkflows_WhenParsed_ThenExternalActionsAndBuildToolsArePinned(self):
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            doc = workflow(path.name)
+            for job in doc['jobs'].values():
+                steps = [job, *job.get('steps', [])]
+                for step in steps:
+                    use = step.get('uses', '')
+                    with self.subTest(workflow=path.name, action=use):
+                        if use and not use.startswith('./'):
+                            self.assertRegex(use, r'@[0-9a-f]{40}$')
+                        if use.startswith('dtolnay/rust-toolchain@'):
+                            self.assertEqual(step['with']['toolchain'], '1.100.1')
+                        if use.startswith('actions/setup-node@'):
+                            self.assertEqual(step['with']['node-version'], '26.13.0')
+                        for line in step.get('run', '').splitlines():
+                            if 'cargo install tauri-cli' in line:
+                                self.assertIn("cargo install tauri-cli --version '=2.13.0' --locked", line)
+
     def run_gate(self, values):
         self.assertEqual(len(self.gate['steps']), 1)
         return subprocess.run(['bash','-c',self.gate['steps'][0]['run']], env={**os.environ,**values},

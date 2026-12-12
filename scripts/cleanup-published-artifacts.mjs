@@ -9,6 +9,7 @@ import path from "node:path";
 const REPO = "morozhenko-apps/repoticker";
 const BASE = "https://download.morozhenko.com/dist/RepoTicker/";
 const NAMES = new Set(["repoticker-linux", "repoticker-windows"]);
+const TRANSPORT_NAMES = new Set([...NAMES, "repoticker-manifest"]);
 const isSha = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
 export function validateR2Receipt(receipt) {
@@ -98,18 +99,19 @@ async function listRunArtifacts(run, token, request) {
 export async function deletePublishedArtifacts(receipt, token, request = fetch, expectedIds) {
   validateR2Receipt(receipt); // no DELETE without verified readback proof
   if (!token) throw Error("Missing Actions-write cleanup token");
-  if (!expectedIds || Object.keys(expectedIds).length !== 2 ||
-      [...NAMES].some(name => !Number.isSafeInteger(expectedIds[name]) || expectedIds[name] < 1) ||
-      new Set(Object.values(expectedIds)).size !== 2) {
+  if (!expectedIds || Object.keys(expectedIds).length !== TRANSPORT_NAMES.size ||
+      [...TRANSPORT_NAMES].some(name => !Number.isSafeInteger(expectedIds[name]) || expectedIds[name] < 1) ||
+      new Set(Object.values(expectedIds)).size !== TRANSPORT_NAMES.size) {
     throw Error("Missing or ambiguous exact transfer artifact IDs");
   }
   const runId = receipt.artifacts[0].run_id;
-  // Inspect BOTH archives before the first destructive request.
+  // Inspect all three temporary artifacts before the first destructive request.
   // A foreign second archive, duplicate or bad listing must never
   // allow deletion of an otherwise valid first archive.
   const artifacts = await listRunArtifacts(runId, token, request);
   const approved = [];
-  for (const target of receipt.artifacts) {
+  for (const name of TRANSPORT_NAMES) {
+    const target = {name};
     const matches = artifacts.filter(a => a.name === target.name);
     if (matches.length > 1) throw Error("Ambiguous release artifact; refusing deletion");
     if (!matches.length) continue; // idempotent after a successful prior cleanup
@@ -159,7 +161,8 @@ async function main() {
     throw Error("Receipt does not belong to this exact release run");
   }
   const expectedIds = {"repoticker-linux": Number(process.env.LINUX_ARTIFACT_ID),
-    "repoticker-windows": Number(process.env.WINDOWS_ARTIFACT_ID)};
+    "repoticker-windows": Number(process.env.WINDOWS_ARTIFACT_ID),
+    "repoticker-manifest": Number(process.env.MANIFEST_ARTIFACT_ID)};
   const removed = await deletePublishedArtifacts(receipt, process.env.GH_TOKEN, fetch, expectedIds);
   console.log("RepoTicker: removed " + removed + " temporary GitHub archives after verified deliveries");
 }

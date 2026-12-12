@@ -28,6 +28,7 @@ jobs:
           git fetch --no-tags origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main^{commit})"
           python3 scripts/release_version.py --check-tag "$RELEASE_TAG"
+          python3 scripts/github_release.py validate --version "${RELEASE_TAG#v}"
           test -s Cargo.lock || { echo "Missing committed Cargo.lock" >&2; exit 1; }
           cargo metadata --locked --format-version 1 --no-deps >/dev/null
           echo "version=$(echo "$RELEASE_TAG" | cut -c 2-)" >> "$GITHUB_OUTPUT"
@@ -36,6 +37,8 @@ jobs:
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 100
+    outputs:
+      artifact_id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
@@ -58,6 +61,7 @@ jobs:
           cd "$RUNNER_TEMP/linux"
           sha256sum -c ./*.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        id: transfer
         with:
           name: repoticker-linux
           path: ${{ runner.temp }}/linux/*
@@ -68,6 +72,8 @@ jobs:
     needs: validate
     runs-on: windows-2025
     timeout-minutes: 100
+    outputs:
+      artifact_id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
@@ -85,6 +91,7 @@ jobs:
         run: |
           python scripts/release_assets.py collect --source target/release/bundle --target "$env:RUNNER_TEMP/windows" --platform windows --version "$env:VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        id: transfer
         with:
           name: repoticker-windows
           path: ${{ runner.temp }}/windows/*
@@ -114,12 +121,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
         with:
-          name: repoticker-linux
+          artifact-ids: ${{ needs.linux.outputs.artifact_id }}
           path: ${{ runner.temp }}/release/linux
+          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
         with:
-          name: repoticker-windows
+          artifact-ids: ${{ needs.windows.outputs.artifact_id }}
           path: ${{ runner.temp }}/release/windows
+          merge-multiple: true
       - name: Check required environment and install tooling
         shell: bash
         run: |
@@ -188,8 +197,33 @@ jobs:
           fi
           rm -rf "$RUNNER_TEMP/private"
 
+  github-release:
+    needs: [validate, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reconcile and verify text-only GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          git fetch --no-tags origin main
+          test "$revision" = "$(git rev-parse origin/main^{commit})"
+          git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          test "$revision" = "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")"
+          python3 scripts/github_release.py publish --version "$VERSION" --revision "$revision"
+
   cleanup:
-    needs: [validate, linux, windows, publish]
+    needs: [validate, linux, windows, publish, github-release]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -201,28 +235,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26.13.0
-      - name: Remove exact temporary archives after verified public R2 readback
+      - name: Remove exact temporary archives after all verified deliveries
         env:
           RECEIPT_BASE64: ${{ needs.publish.outputs.receipt }}
+          LINUX_ARTIFACT_ID: ${{ needs.linux.outputs.artifact_id }}
+          WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          trap 'rm -f -- "$RUNNER_TEMP/receipt.json"' EXIT
           printf '%s' "$RECEIPT_BASE64" | base64 --decode > "$RUNNER_TEMP/receipt.json"
           node scripts/cleanup-published-artifacts.mjs --verified-receipt "$RUNNER_TEMP/receipt.json"
-          rm -f "$RUNNER_TEMP/receipt.json"
-
-  github-release:
-    needs: [validate, publish, cleanup]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Publish text-only GitHub Release after verified R2 and cleanup
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "RepoTicker $GITHUB_REF_NAME" \
-            --notes "RepoTicker $VERSION. Linux DEB and signed flat APT: https://download.morozhenko.com/dist/RepoTicker/linux/ . Direct AppImage and Windows installer links: https://download.morozhenko.com/dist/RepoTicker/latest.json . Windows NSIS is unsigned. Verify SHA256 before installation. No GitHub binary attachments."

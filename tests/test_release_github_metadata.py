@@ -1,0 +1,105 @@
+"""Offline release notes and GitHub release reconciliation contracts."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from github_release import load_notes, reconcile
+
+VERSION = "1.2.3"
+REVISION = "a" * 40
+NOTES = "Corrected desktop layout."
+
+
+def release(**changes):
+    return dict(tag_name="v1.2.3", name="RepoTicker v1.2.3", body=NOTES,
+                draft=False, prerelease=False, assets=[], published_at="2026-01-01T00:00:00Z",
+                **{}) | changes
+
+
+class GitHubReleaseContract(unittest.TestCase):
+    def test_exact_notes_version_and_unicode_length(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "notes.json"
+            path.write_text(json.dumps({"version": VERSION, "notes": "界" * 500}), encoding="utf-8")
+            self.assertEqual(len(load_notes(path, VERSION)), 500)
+            with self.assertRaises(ValueError):
+                load_notes(path, "1.2.4")
+
+    def test_notes_reject_wrong_shape_and_unusable_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "notes.json"
+            for bad in ("", " x", "x ", "界" * 501, "a\x00b", 1, None):
+                path.write_text(json.dumps({"version": VERSION, "notes": bad}), encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    load_notes(path, VERSION)
+            for raw in ('{"version":"1.2.3","notes":"a","notes":"b"}',
+                        '{"version":"1.2.3","notes":"a","extra":true}'):
+                path.write_text(raw)
+                with self.assertRaises(ValueError):
+                    load_notes(path, VERSION)
+            path.unlink()
+            with self.assertRaises(ValueError):
+                load_notes(path, VERSION)
+
+    def test_existing_exact_release_does_not_mutate(self):
+        calls = []
+        def request(method, endpoint, payload=None):
+            calls.append((method, endpoint))
+            return release()
+        self.assertEqual(reconcile(VERSION, REVISION, NOTES, request), "existing")
+        self.assertEqual(calls, [("GET", "/releases/tags/v1.2.3")])
+
+    def test_absent_release_created_once_then_verified(self):
+        calls = []
+        def request(method, endpoint, payload=None):
+            calls.append((method, endpoint, payload))
+            return None if len(calls) == 1 else release()
+        self.assertEqual(reconcile(VERSION, REVISION, NOTES, request), "created")
+        self.assertEqual([x[0] for x in calls], ["GET", "POST", "GET"])
+        self.assertEqual(calls[1][2], {"tag_name": "v1.2.3", "target_commitish": REVISION,
+                         "name": "RepoTicker v1.2.3", "body": NOTES, "draft": False,
+                         "prerelease": False, "generate_release_notes": False})
+
+    def test_conflicting_existing_release_never_mutated(self):
+        for changes in ({"body": "Other"}, {"name": "Other"}, {"tag_name": "v1.2.4"},
+                        {"draft": True}, {"prerelease": True}, {"assets": [{"name": "binary"}]},
+                        {"published_at": None}):
+            calls = []
+            def request(method, endpoint, payload=None):
+                calls.append(method)
+                return release(**changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                reconcile(VERSION, REVISION, NOTES, request)
+            self.assertEqual(calls, ["GET"])
+
+    def test_uncertain_create_is_not_replayed_without_readback(self):
+        calls = []
+        def request(method, endpoint, payload=None):
+            calls.append(method)
+            if method == "POST":
+                raise ValueError("Ambiguous response")
+            return None
+        with self.assertRaises(ValueError):
+            reconcile(VERSION, REVISION, NOTES, request)
+        self.assertEqual(calls, ["GET", "POST"])
+        self.assertEqual(reconcile(VERSION, REVISION, NOTES, lambda *args: release()), "existing")
+
+    def test_missing_or_conflicting_readback_is_failure(self):
+        for result in (None, release(body="Different")):
+            replies = iter([None, release(), result])
+            with self.assertRaises(ValueError):
+                reconcile(VERSION, REVISION, NOTES, lambda *args: next(replies))
+
+    def test_invalid_frozen_identity_cannot_call_provider(self):
+        def forbidden(*args):
+            self.fail("Provider should not be called")
+        for version, revision in (("bad", REVISION), (VERSION, "bad")):
+            with self.assertRaises(ValueError):
+                reconcile(version, revision, NOTES, forbidden)
+
+
+if __name__ == "__main__":
+    unittest.main()

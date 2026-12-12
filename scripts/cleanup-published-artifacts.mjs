@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Release-only finalizer. The R2 publisher emits the receipt ONLY after
-// public GET readback verifies the exact bytes. Candidates never invoke it.
+// public GET readback verifies the exact bytes. The workflow also requires
+// verified GitHub Release metadata before invoking this finalizer.
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import path from "node:path";
@@ -94,9 +95,14 @@ async function listRunArtifacts(run, token, request) {
   throw Error("Too many artifacts for safe cleanup");
 }
 
-export async function deletePublishedArtifacts(receipt, token, request = fetch) {
+export async function deletePublishedArtifacts(receipt, token, request = fetch, expectedIds) {
   validateR2Receipt(receipt); // no DELETE without verified readback proof
   if (!token) throw Error("Missing Actions-write cleanup token");
+  if (!expectedIds || Object.keys(expectedIds).length !== 2 ||
+      [...NAMES].some(name => !Number.isSafeInteger(expectedIds[name]) || expectedIds[name] < 1) ||
+      new Set(Object.values(expectedIds)).size !== 2) {
+    throw Error("Missing or ambiguous exact transfer artifact IDs");
+  }
   const runId = receipt.artifacts[0].run_id;
   // Inspect BOTH archives before the first destructive request.
   // A foreign second archive, duplicate or bad listing must never
@@ -119,6 +125,13 @@ export async function deletePublishedArtifacts(receipt, token, request = fetch) 
     throw Error("Ambiguous release artifact; refusing deletion");
   }
 
+  // Check all IDs before deleting either archive, including a renamed ID.
+  for (const [name, id] of Object.entries(expectedIds)) {
+    if (artifacts.some(a => a.id === id && a.name !== name) ||
+        approved.some(({target, artifact}) => target.name === name && artifact.id !== id)) {
+      throw Error("Release artifact identity mismatch; refusing deletion");
+    }
+  }
   let removed = 0;
   for (const {target, artifact} of approved) {
     const response = await request(
@@ -140,8 +153,15 @@ async function main() {
     throw Error("Usage: node scripts/cleanup-published-artifacts.mjs --verified-receipt PATH");
   }
   const receipt = JSON.parse(readFileSync(process.argv[3], "utf8"));
-  const removed = await deletePublishedArtifacts(receipt, process.env.GH_TOKEN);
-  console.log("RepoTicker: removed " + removed + " temporary GitHub archives after R2 readback");
+  if (String(receipt.artifacts?.[0]?.run_id) !== process.env.GITHUB_RUN_ID ||
+      receipt.commit !== process.env.GITHUB_SHA ||
+      "v" + receipt.version !== process.env.GITHUB_REF_NAME) {
+    throw Error("Receipt does not belong to this exact release run");
+  }
+  const expectedIds = {"repoticker-linux": Number(process.env.LINUX_ARTIFACT_ID),
+    "repoticker-windows": Number(process.env.WINDOWS_ARTIFACT_ID)};
+  const removed = await deletePublishedArtifacts(receipt, process.env.GH_TOKEN, fetch, expectedIds);
+  console.log("RepoTicker: removed " + removed + " temporary GitHub archives after verified deliveries");
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => {console.error(err.message);process.exitCode=1;});

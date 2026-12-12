@@ -11,6 +11,7 @@ class ReleaseArtifactRetention(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         blocks = re.findall(
             r"(?m)^      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9(?:[ \t]+#[^\n]*)?\n"
+            r"        id: transfer\n"
             r"        with:\n"
             r"(?P<body>(?:          [^\n]*\n)+)",
             workflow,
@@ -31,7 +32,15 @@ class ReleaseArtifactRetention(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertEqual(workflow.count("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"), 2)
         self.assertIn("Verify flat R2 files, signed APT and latest manifest", workflow)
-        self.assertIn("needs: [validate, publish, cleanup]", workflow)
+        self.assertIn("needs: [validate, publish]", workflow)
+        self.assertIn("needs: [validate, linux, windows, publish, github-release]", workflow)
+        self.assertIn("scripts/github_release.py validate", workflow)
+        self.assertIn("scripts/github_release.py publish", workflow)
+        self.assertIn("artifact-ids: ${{ needs.linux.outputs.artifact_id }}", workflow)
+        self.assertIn("artifact-ids: ${{ needs.windows.outputs.artifact_id }}", workflow)
+        self.assertIn("LINUX_ARTIFACT_ID: ${{ needs.linux.outputs.artifact_id }}", workflow)
+        self.assertIn("WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}", workflow)
+        self.assertNotIn("gh release create", workflow)
         self.assertIn("scripts/cleanup-published-artifacts.mjs", workflow)
         self.assertIn("--receipt", workflow)
         self.assertNotIn("gh release upload", workflow)

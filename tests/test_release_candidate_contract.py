@@ -69,7 +69,8 @@ class ReleaseCandidateContract(unittest.TestCase):
         self.assertIn("scripts/r2_release.py", release)
         self.assertIn("cargo tauri build --bundles deb,appimage -- --locked", release)
         self.assertIn("cargo tauri build --bundles nsis -- --locked", release)
-        self.assertIn("needs: [validate, publish, cleanup]", release)
+        self.assertIn("needs: [validate, publish]", release)
+        self.assertIn("needs: [validate, linux, windows, publish, github-release]", release)
 
 
 if __name__ == "__main__":

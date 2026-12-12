@@ -74,8 +74,8 @@ class CIPolicyTests(unittest.TestCase):
                         if use.startswith('actions/setup-node@'):
                             self.assertEqual(step['with']['node-version'], '26.13.0')
                         for line in step.get('run', '').splitlines():
-                            if 'cargo install tauri-cli' in line:
-                                self.assertIn("cargo install tauri-cli --version '=2.13.0' --locked", line)
+                            self.assertNotIn('cargo install tauri-cli', line)
+                            self.assertNotIn('npx --yes wrangler', line)
 
     def test_GivenRelayLockCandidate_WhenFormattingRuns_ThenRustfmtIsInstalled(self):
         job = workflow('relay-lock-candidate.yml')['jobs']['resolve']

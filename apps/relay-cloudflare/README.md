@@ -58,8 +58,8 @@ subdirectory as the root of this monorepo:
 | Git repository | `<your-github-namespace>/repoticker` |
 | Root directory | `apps/relay-cloudflare` |
 | Production branch | A reviewed, separately controlled deployment branch; **not** the continuously updated `dev` |
-| Build command | Leave blank |
-| Deploy command | `npx wrangler@4.158.0 deploy` |
+| Build command | `npm ci --include=dev --no-audit --no-fund` |
+| Deploy command | `./node_modules/.bin/wrangler deploy` |
 | Worker entry point | `src/index.ts` (already in `wrangler.toml`) |
 | Durable Object binding | `RELAY_HUB`, class `RelayHub` |
 | SQLite migration | `v1`, `new_sqlite_classes = ["RelayHub"]` |

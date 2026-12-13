@@ -17,6 +17,7 @@ mod relay_endpoint;
 mod relay_secret;
 mod relay_transport;
 mod startup_diagnostics;
+mod tls_policy;
 mod tray_i18n;
 #[cfg(target_os = "windows")]
 mod windows_geometry;
@@ -58,6 +59,84 @@ struct OperationLock(Mutex<()>);
 
 #[derive(Default)]
 struct ActiveFetch(Mutex<Option<Arc<FetchCancellation>>>);
+
+/// Process-local evidence from actual Fetch attempts, not GitHub REST.
+#[derive(Default)]
+struct RemoteFetchState(Mutex<std::collections::BTreeMap<PathBuf, bool>>);
+
+fn repository_not_found(error: &GitError) -> bool {
+    error.0.lines().any(|line| {
+        let line = line.trim();
+        let line = line
+            .strip_prefix("git fetch --all --prune --quiet: ")
+            .unwrap_or(line);
+        line.eq_ignore_ascii_case("remote: Repository not found.")
+            || (line.starts_with("fatal: repository '") && line.ends_with("' not found"))
+    })
+}
+
+impl RemoteFetchState {
+    fn known(&self, path: &std::path::Path) -> Result<Option<bool>, String> {
+        self.0
+            .lock()
+            .map(|failures| failures.get(path).copied())
+            .map_err(|_| "Fetch state unavailable".into())
+    }
+
+    fn record(
+        &self,
+        path: &std::path::Path,
+        outcome: &Result<OperationOutcome, GitError>,
+    ) -> Result<(), String> {
+        let mut failures = self.0.lock().map_err(|_| "Fetch state unavailable")?;
+        match outcome {
+            Ok(_) => {
+                failures.remove(path);
+            }
+            Err(error) => {
+                let inaccessible = failures.entry(path.to_path_buf()).or_default();
+                *inaccessible |= repository_not_found(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod remote_fetch_state_tests {
+    use super::*;
+
+    #[test]
+    fn missing_remote_blocks_only_its_checkout_until_successful_fetch() {
+        let state = RemoteFetchState::default();
+        let a = PathBuf::from("fixture-a");
+        let b = PathBuf::from("fixture-b");
+        assert_eq!(state.known(&a).unwrap(), None);
+        state
+            .record(&a, &Err(GitError("remote: Repository not found.".into())))
+            .unwrap();
+        assert_eq!(state.known(&a).unwrap(), Some(true));
+        assert_eq!(state.known(&b).unwrap(), None);
+        state
+            .record(&a, &Err(GitError("network unavailable".into())))
+            .unwrap();
+        assert_eq!(state.known(&a).unwrap(), Some(true));
+        state.record(&a, &Ok(OperationOutcome::Fetched)).unwrap();
+        assert_eq!(state.known(&a).unwrap(), None);
+    }
+
+    #[test]
+    fn other_fetch_failure_blocks_sync_without_claiming_remote_missing() {
+        let state = RemoteFetchState::default();
+        let path = PathBuf::from("fixture");
+        state
+            .record(&path, &Err(GitError("network unavailable".into())))
+            .unwrap();
+        assert_eq!(state.known(&path).unwrap(), Some(false));
+        state.record(&path, &Ok(OperationOutcome::Fetched)).unwrap();
+        assert_eq!(state.known(&path).unwrap(), None);
+    }
+}
 
 struct ActiveFetchLease<'a>(&'a ActiveFetch);
 
@@ -129,7 +208,7 @@ fn default_language() -> String {
     "en".into()
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct RepoSummary {
     path: String,
     name: String,
@@ -139,6 +218,8 @@ struct RepoSummary {
     behind: u64,
     dirty: bool,
     sync_state: String,
+    remote_unavailable: bool,
+    fetch_required: bool,
     /// Canonical provider identity, never inferred from the folder name.
     github_repo: Option<String>,
 }
@@ -173,6 +254,7 @@ struct GitProgress {
     total: usize,
     phase: String,
     status: Option<String>,
+    repository: Option<RepoSummary>,
 }
 
 fn notify_progress(
@@ -183,6 +265,7 @@ fn notify_progress(
     total: usize,
     phase: &str,
     status: Option<&str>,
+    repository: Option<&RepoSummary>,
 ) {
     let _ = app.emit(
         "repoticker-git-progress",
@@ -193,6 +276,7 @@ fn notify_progress(
             total,
             phase: phase.to_owned(),
             status: status.map(str::to_owned),
+            repository: repository.cloned(),
         },
     );
 }
@@ -264,8 +348,34 @@ fn present(repo: RepoSnapshot) -> RepoSummary {
         behind: repo.behind,
         dirty: repo.dirty,
         sync_state: decision_label(repo.decision),
+        remote_unavailable: false,
+        fetch_required: false,
         github_repo: repo.github_repo,
     }
+}
+
+fn present_with_fetch_state(
+    state: &RemoteFetchState,
+    path: &std::path::Path,
+    status: RepoSnapshot,
+) -> Result<RepoSummary, String> {
+    let mut summary = present(status);
+    if let Some(inaccessible) = state.known(path)? {
+        summary.fetch_required = true;
+        summary.remote_unavailable = inaccessible;
+    }
+    Ok(summary)
+}
+
+fn inspect_completed_repository(
+    state: &RemoteFetchState,
+    path: &std::path::Path,
+) -> Result<Option<RepoSummary>, String> {
+    // Inspection failure is unknown, not a clean branch or a new operation failure.
+    git::inspect(path)
+        .ok()
+        .map(|status| present_with_fetch_state(state, path, status))
+        .transpose()
 }
 
 fn scan(app: &AppHandle) -> Result<Snapshot, String> {
@@ -280,7 +390,13 @@ fn scan(app: &AppHandle) -> Result<Snapshot, String> {
         let _inspect = startup_diagnostics::Span::new("git.inspect_all");
         for (path, result) in git::inspect_all(repositories) {
             match result {
-                Ok(status) => summaries.push(present(status)),
+                Ok(status) => {
+                    summaries.push(present_with_fetch_state(
+                        &app.state::<RemoteFetchState>(),
+                        &path,
+                        status,
+                    )?);
+                }
                 Err(err) => errors.push(format!("{}: {err}", path.display())),
             }
         }
@@ -428,7 +544,7 @@ fn execute(
         })
         .collect();
     let total = targets.len();
-    notify_progress(app, operation, "", 0, total, "begin", None);
+    notify_progress(app, operation, "", 0, total, "begin", None, None);
 
     if operation == "fetch" {
         // At most four independent repositories in flight. Repeated fetches
@@ -441,7 +557,11 @@ fn execute(
                     &path,
                     cancellation.as_ref().expect("active Fetch token"),
                 );
-                (path, outcome)
+                let state = app.state::<RemoteFetchState>();
+                let summary = state
+                    .record(&path, &outcome)
+                    .and_then(|_| inspect_completed_repository(&state, &path));
+                (path, outcome, summary)
             },
             |path, already_done, _| {
                 notify_progress(
@@ -452,9 +572,10 @@ fn execute(
                     total,
                     "start",
                     None,
+                    None,
                 );
             },
-            |(path, outcome), done, _| {
+            |(path, outcome, summary), done, _| {
                 notify_progress(
                     app,
                     operation,
@@ -467,25 +588,43 @@ fn execute(
                         Err(GitError(error)) if error == git::FETCH_CANCELLED => "cancelled",
                         Err(_) => "error",
                     }),
+                    summary.as_ref().ok().and_then(Option::as_ref),
                 );
             },
         );
-        results.extend(
-            completed
-                .into_iter()
-                .map(|(path, outcome)| git_action_result(&path, outcome)),
-        );
+        for (path, outcome, summary) in completed {
+            let _ = summary?;
+            results.push(git_action_result(&path, outcome));
+        }
     } else {
         // Safe sync and legacy Safe pull mutate checkouts sequentially.
         for (index, path) in targets.into_iter().enumerate() {
             let display_path = path.to_string_lossy().into_owned();
-            notify_progress(app, operation, &display_path, index, total, "start", None);
-            let outcome = if operation == "safe_sync" {
-                git::safe_sync(&path)
+            notify_progress(
+                app,
+                operation,
+                &display_path,
+                index,
+                total,
+                "start",
+                None,
+                None,
+            );
+            let result = if app.state::<RemoteFetchState>().known(&path)?.is_some() {
+                ActionResult {
+                    path: display_path.clone(),
+                    status: "skipped".into(),
+                    message: "Fetch required before Safe sync".into(),
+                }
             } else {
-                git::safe_pull(&path)
+                let outcome = if operation == "safe_sync" {
+                    git::safe_sync(&path)
+                } else {
+                    git::safe_pull(&path)
+                };
+                git_action_result(&path, outcome)
             };
-            let result = git_action_result(&path, outcome);
+            let summary = inspect_completed_repository(&app.state::<RemoteFetchState>(), &path)?;
             notify_progress(
                 app,
                 operation,
@@ -494,11 +633,12 @@ fn execute(
                 total,
                 "complete",
                 Some(&result.status),
+                summary.as_ref(),
             );
             results.push(result);
         }
     }
-    notify_progress(app, operation, "", total, total, "finish", None);
+    notify_progress(app, operation, "", total, total, "finish", None, None);
     Ok(results)
 }
 
@@ -1227,6 +1367,81 @@ async fn open_repository_folder(app: AppHandle, repo_path: String) -> Result<(),
     .map_err(|error| error.to_string())?
 }
 
+/// Exclude only a verified enrolled checkout. Child-name exclusions use the
+/// existing preference contract; explicit roots are removed from enrollment.
+#[tauri::command]
+async fn exclude_repository(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    repo_path: String,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Repository action unavailable".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let operation = app.state::<OperationLock>();
+        let _guard = operation
+            .0
+            .lock()
+            .map_err(|_| "Git operation lock poisoned")?;
+        if app.state::<ShutdownSignal>().is_requested() {
+            return Err("RepoTicker is shutting down".into());
+        }
+        update_config(&app, |config| {
+            let selected = git::normalize_root(&repo_path).map_err(|error| error.to_string())?;
+            let roots = roots_as_paths(config);
+            let (repositories, _) =
+                git::discover_all_with_ignored(&roots, &config.ignored_child_names);
+            if !repositories.contains(&selected) {
+                return Err("Repository is not enrolled or no longer valid".into());
+            }
+            let explicit = roots.contains(&selected);
+            let child = match selected.parent() {
+                Some(parent) if roots.iter().any(|root| root.as_path() == parent) => {
+                    git::discover_with_ignored(parent, &config.ignored_child_names)
+                        .map_err(|error| error.to_string())?
+                        .contains(&selected)
+                }
+                _ => false,
+            };
+            if !explicit && !child {
+                return Err("Repository is not enrolled or no longer valid".into());
+            }
+            if child {
+                // A singular context action must not silently hide another
+                // checkout with the same basename under a different root.
+                if repositories
+                    .iter()
+                    .any(|path| path != &selected && path.file_name() == selected.file_name())
+                {
+                    return Err("Duplicate enrolled folder name. Use Settings.".into());
+                }
+                let name = selected
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or("Repository path cannot be represented as UTF-8")?;
+                let mut ignored = config.ignored_child_names.clone();
+                ignored.push(name.to_owned());
+                config.ignored_child_names = git::validate_ignored_child_names(ignored)
+                    .map_err(|error| error.to_string())?;
+            }
+            if explicit {
+                config
+                    .roots
+                    .retain(|root| std::path::Path::new(root) != selected.as_path());
+            }
+            Ok(((), true))
+        })?;
+        let _ = app.emit(
+            "repoticker-config-changed",
+            serde_json::json!({ "localRepositoriesOnly": true }),
+        );
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Clipboard access is write-only and limited to the verified checkout path.
 #[tauri::command]
 async fn copy_repository_path(app: AppHandle, repo_path: String) -> Result<(), String> {
@@ -1861,6 +2076,7 @@ fn configure_gdk_for_native_wayland() {
 }
 
 fn main() {
+    tls_policy::initialize();
     startup_diagnostics::initialize();
     #[cfg(target_os = "linux")]
     configure_gdk_for_native_wayland();
@@ -1878,6 +2094,7 @@ fn main() {
         )
         .manage(OperationLock::default())
         .manage(ActiveFetch::default())
+        .manage(RemoteFetchState::default())
         .manage(ShutdownSignal::default())
         .manage(JsonStore::default())
         .manage(monitor_cache::MonitorCache::default())
@@ -2028,6 +2245,7 @@ fn main() {
             github_session::github_flow_status,
             github_api::github_api_get,
             github_rate_gate::github_api_cooldown_seconds,
+            github_rate_gate::github_api_monitor_interval_seconds,
             monitor_cache::github_monitor_publish,
             monitor_cache::github_monitor_snapshot,
             github_set_monitor_org,
@@ -2042,6 +2260,7 @@ fn main() {
             open_repository_on_github,
             open_repository_folder,
             copy_repository_path,
+            exclude_repository,
             show_usage_popup,
             get_usage_popup_kind,
             ui_hover_debug_enabled,

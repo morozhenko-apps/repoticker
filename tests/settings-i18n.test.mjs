@@ -43,3 +43,12 @@ test("CI notification options have complete distinct translations in all twenty 
     }
   }
 });
+
+test("Relay secret format validation is localized across every supported locale", () => {
+  const key = "Relay secret must be 32-256 base64url characters.";
+  for (const { code } of LOCALE_ROSTER) {
+    const value = settingsText(code, key);
+    assert.ok(value.trim(), code);
+    if (code !== "en") assert.notEqual(value, key, code);
+  }
+});

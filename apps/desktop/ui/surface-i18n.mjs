@@ -3,6 +3,7 @@
  */
 import { cardLocale } from "./card-i18n.mjs";
 import { coreText } from "./locale-catalog.mjs";
+import { localizedKnownError } from "./locale-errors.mjs";
 
 const ru = Object.freeze({
   "About RepoTicker": "О RepoTicker",
@@ -47,6 +48,7 @@ const ru = Object.freeze({
   "Used min (gross)": "Использовано, мин",
   "Usage not available": "Данные об использовании недоступны",
   "Checked": "Проверено",
+  "Retry after": "Повтор не ранее",
   "Unknown": "Неизвестно",
   "Running": "Выполняется",
   "Queued": "В очереди"
@@ -83,14 +85,17 @@ function translatedStatus(language, status) {
 function translatedMessage(language, message) {
   if (surfaceLocale(language) === "en") return message;
   if (typeof message !== "string") return message;
-  const checked = /^Checked: (.+)$/.exec(message);
+  if (message.includes("\n"))
+    return message.split("\n").map(line => translatedMessage(language, line)).join("\n");
+  const checked = /^(Checked|Retry after): (.+)$/.exec(message);
   if (checked) {
-    const value = checked[1] === "Unknown"
-      ? surfaceText(language, "Unknown") : checked[1];
-    return surfaceText(language, "Checked") + ": " +
-      (checked[1] === "Unknown" ? value : isolatedValue(language, value));
+    const value = checked[2] === "Unknown"
+      ? surfaceText(language, "Unknown") : checked[2];
+    return surfaceText(language, checked[1]) + ": " +
+      (checked[2] === "Unknown" ? value : isolatedValue(language, value));
   }
-  return surfaceText(language, message);
+  const known = localizedKnownError(surfaceLocale(language), message);
+  return known !== message ? known : surfaceText(language, message);
 }
 
 /** Immutable, strictly presentation-only projection of an existing

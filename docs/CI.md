@@ -40,6 +40,68 @@ A historical test run is not proof that a different source revision passed.
 See [security](SECURITY.md), [architecture](ARCHITECTURE.md) and
 [release](RELEASE.md) for the current durable contracts.
 
+## Shared Settings localization contract
+The custom Settings titlebar reuses the canonical `Settings` label already
+provided by `CORE_TERMS` for all 20 supported locales. Feature-specific
+`EXTENDED_TERMS` must not shadow this label: conflicting values cause
+inconsistent WebView labels even when each translation is nonempty.
+Preserve the exact locale-parity assertion and a dedicated no-shadowing
+regression check. Formatting-only Rust repairs must preserve native
+window behavior and pass the normal Preflight gate.
+
+## Native QA package provenance on same-version candidates
+A development acceptance DEB can have the same semantic version as the
+installed production package. Running `apt install` without a reinstall
+request may leave the previously installed binary intact. The unpublished
+Linux QA installer must use the exact checked CI run and source SHA, verify
+the DEB checksum, force a reinstall from that local DEB, and compare the
+installed executable byte-for-byte with the executable inside the verified
+package before launching. The package's version number alone is not
+source provenance.
+
+Installed settings and OS Keyring contents are preserved. Never bypass
+the existing single-instance check or treat the existence of an executable
+as proof of the candidate. If verification fails, refuse launch and keep
+the diagnostic non-secret. The installer remains operator-invoked and may
+replace the locally installed app only after owner acceptance of the
+unpublished candidate. Do not alter release publication, signing,
+protected branches or external services.
+
+Acceptance: bash syntax, exact-package source guard, mandatory
+`--reinstall`, content comparison, fail-closed mismatch, installed
+runtime diagnostics and a later separate production-release gate.
+
+## Unpublished desktop bundler diagnostics
+Native acceptance is separate from the successful Rust compile and unit-test gates. On Ubuntu 24.04, a Tauri executable and DEB may build while the external AppImage `linuxdeploy` step fails. The dev-only candidate workflow sets `NO_STRIP=true` for the Linux bundling command to avoid a known incompatibility between `linuxdeploy`'s stripping tool and modern ELF relocation sections; it also enables verbose Tauri diagnostics to make future bundling failures actionable. This flag does not disable Cargo release optimization, ABI checks, or artifact integrity verification. A passing bundle still requires installed KDE acceptance.
+
+The Windows NSIS candidate depends on Tauri's verified external NSIS toolchain download. An upstream HTTP 5xx is a packaging dependency failure, not a proven application defect. Preserve Tauri's tool verification, the full NSIS build, required checksums, provenance sidecars, and fail-closed artifact upload conditions. Investigate persistent download failures rather than using unverified mirrors or skipping the packaging gate. Unpublished candidate validation never authorizes publishing or changing release branches.
+
+## Build toolchain integrity
+
+External GitHub Actions must reference reviewed full commit SHAs.
+Keep explicit, aligned Rust and Node toolchain versions and an exact
+locked Tauri CLI version across acceptance and release workflows.
+Review compatible upgrades deliberately rather than allowing a mutable
+action or a broad CLI version range to change the build without review.
+Use the same checked Tauri CLI installer for acceptance and release. It
+downloads the exact registry source archive, verifies its digest and original
+lockfile, applies the reviewed lockfile-only patch, verifies the patched
+digest, and installs the local source with Cargo's locked mode. Fail closed
+on mismatches; never fall back to an unreviewed resolution. A CLI upgrade
+requires a new archive and lockfile review, compatible dependency updates,
+and native candidate validation. Remaining upstream findings must be assessed
+against the enabled package formats and tracked privately.
+The relay build uses a committed npm lockfile, `npm ci` and the installed
+local Wrangler binary; no implicit npx installation. Keep publication Python
+requirements fully version-pinned and validate the installed dependency graph.
+The CLI, npm/Python graphs, system packages and external bundlers remain
+separate audit scopes.
+
+## Compatible native dependency maintenance
+Keep Cargo lock changes compatible with current manifests, features and
+application contracts. Use complete exact-source Preflight and re-audit the
+resolved graph. Upstream maintenance and glib unsoundness warnings remain open.
+
 ## Operator signing-key backup
 
 `scripts/provision_apt_key.sh` is an explicit local operator procedure,

@@ -151,7 +151,8 @@ test("dynamic Git card templates preserve placeholders and untranslated values",
     "hideRepos", "hideCard", "fetchTitle", "fetchCancel", "syncTitle",
     "syncReady", "syncUnavailable", "refreshRunners", "refreshTasks",
     "billing", "refresh", "refreshing", "ciSuccess", "ciFailure",
-    "ciUnknown", "cannotResize", "gitErrors", "total"
+    "ciUnknown", "cannotResize", "gitErrors", "total",
+    "excludeRepo", "remoteUnavailable", "fetchRequired"
   ];
   for (const code of expected.slice(2)) {
     assert.deepEqual(Object.keys(CARD_TERMS[code]).sort(), [...expectedKeys].sort());

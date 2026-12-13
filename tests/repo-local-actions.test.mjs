@@ -37,14 +37,15 @@ test("folder uses argv-only OS file manager and clipboard writes only canonical 
   assert.doesNotMatch(clip, /read_text|access_token|credentials/);
 });
 
-test("five popup options leave the four compact buttons unchanged", () => {
+test("six popup options leave the four compact buttons unchanged", () => {
   assert.match(ui, /open_folder: "open_repository_folder"/);
   assert.match(ui, /copy_path: "copy_repository_path"/);
+  assert.match(ui, /exclude_repository: "exclude_repository"/);
   const start = ui.indexOf("for (const [key, operation] of [");
   const end = ui.indexOf("]) {", start);
   assert.ok(start >= 0 && end > start);
   const items = ui.slice(start, end);
-  assert.equal([...items.matchAll(/\["[^"]+", "[^"]+"\]/g)].length, 5);
+  assert.equal([...items.matchAll(/\["[^"]+", "[^"]+"\]/g)].length, 6);
   assert.match(ui, /cardText\(cardLanguage, key\)/);
   assert.match(ui, /item\.dataset\.localeKey = key/);
   const actions = html.match(/<nav class="actions"[\s\S]*?<\/nav>/)?.[0] ?? "";

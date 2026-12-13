@@ -59,6 +59,33 @@ class CIPolicyTests(unittest.TestCase):
             if any('cargo ' + verb in line for verb in ('test ', 'check ', 'clippy ')):
                 self.assertIn('--locked', line)
 
+    def test_GivenAllWorkflows_WhenParsed_ThenExternalActionsAndBuildToolsArePinned(self):
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            doc = workflow(path.name)
+            for job in doc['jobs'].values():
+                steps = [job, *job.get('steps', [])]
+                for step in steps:
+                    use = step.get('uses', '')
+                    with self.subTest(workflow=path.name, action=use):
+                        if use and not use.startswith('./'):
+                            self.assertRegex(use, r'@[0-9a-f]{40}$')
+                        if use.startswith('dtolnay/rust-toolchain@'):
+                            self.assertEqual(step['with']['toolchain'], '1.100.1')
+                        if use.startswith('actions/setup-node@'):
+                            self.assertEqual(step['with']['node-version'], '26.13.0')
+                        for line in step.get('run', '').splitlines():
+                            self.assertNotIn('cargo install tauri-cli', line)
+                            self.assertNotIn('npx --yes wrangler', line)
+
+    def test_GivenRelayLockCandidate_WhenFormattingRuns_ThenRustfmtIsInstalled(self):
+        job = workflow('relay-lock-candidate.yml')['jobs']['resolve']
+        tools = [s for s in job['steps']
+                 if s.get('uses', '').startswith('dtolnay/rust-toolchain@')]
+        self.assertEqual(len(tools), 1)
+        self.assertIn('rustfmt', tools[0]['with']['components'].split(','))
+        self.assertTrue(any('cargo fmt --all' in s.get('run', '')
+                            for s in job['steps']))
+
     def run_gate(self, values):
         self.assertEqual(len(self.gate['steps']), 1)
         return subprocess.run(['bash','-c',self.gate['steps'][0]['run']], env={**os.environ,**values},

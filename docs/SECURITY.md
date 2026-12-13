@@ -33,6 +33,10 @@ webhook recovery must be verified before enabling Hybrid in a release.
 
 GitHub API input/output is restricted to approved endpoints and bounded data. Permission errors, rate limits and incomplete inventories must not become an authoritative clean status or zero usage. RepoTicker does not require a developer-run login or repository hosting service.
 
+## Post-quantum transport readiness
+
+Native HTTPS and WSS must use a consistent Rustls provider that prefers hybrid ML-KEM key exchange while preserving certificate and hostname verification and compatibility with classical-only servers. Provider configuration alone does not establish a negotiated post-quantum session. Verify actual TLS negotiation on both supported transports before making readiness claims. Local Git HTTPS/SSH transport depends on the installed Git and SSH clients. Webhook HMAC-SHA256 authentication is distinct from transport encryption.
+
 ## Local state and external services
 
 Repository paths and status information are processed locally. Remote requests go to Git endpoints configured by the user or to GitHub when connected. The website, downloads and support pages have a separate privacy notice.

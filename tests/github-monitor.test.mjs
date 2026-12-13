@@ -343,7 +343,7 @@ test("partially rate-limited collection carries covered counts and honors cooldo
   assert.equal(calls, 1);
 });
 
-test("offline errors publish unknown counts, not stale successful counts", async () => {
+test("offline errors retain verified display counts without new verification", async () => {
   let calls = 0;
   const messages = [];
   const refresh = startGithubMonitoring({
@@ -367,7 +367,8 @@ test("offline errors publish unknown counts, not stale successful counts", async
   await refresh(true);
   assert.equal(calls, 2);
   assert.equal(messages.at(-1).connected, true);
-  assert.equal(messages.at(-1).runnerState, null);
+  assert.equal(messages.at(-1).runnerState.counts.running, 4);
+  assert.equal(messages.at(-1).runnerState.staleTasks, true);
   assert.match(messages.at(-1).message, /network unavailable/);
 });
 
@@ -669,10 +670,18 @@ test("revoked selected repository never fabricates complete job counts", async (
   let collected = false;
   const result = await collectForAccount({
     get, selected: "team", selectedRepositories: ["team/one", "team/revoked"],
-    collect: async () => { collected = true; }
+    collect: async ({ repositories }) => {
+      collected = true;
+      assert.deepEqual(repositories, ["team/one"]);
+      return { counts: { running: 0, queued: 0, idle: 2 },
+        coverage: { jobs: true, runners: true }, errors: [] };
+    }
   });
-  assert.equal(collected, false);
-  assert.equal(result.state, null);
+  assert.equal(collected, true);
+  assert.equal(result.state.counts.running, null);
+  assert.equal(result.state.coverage.jobs, false);
+  assert.equal(result.state.counts.idle, 2);
+  assert.equal(result.state.coverage.runners, true);
   assert.match(result.reason, /unavailable/);
 });
 
@@ -819,4 +828,32 @@ test("manual metric refresh never merges identities from a different account", (
   };
   assert.deepEqual(mergeMetricGroup(older, updated, "tasks"), updated);
   assert.deepEqual(mergeMetricGroup(older, updated, "runners"), updated);
+});
+
+test("provider budget extends automatic polling but manual refresh remains explicit", async () => {
+  let clock = 1000;
+  let collections = 0;
+  const refresh = startGithubMonitoring({
+    invoke: async (name) => {
+      if (name === "github_auth_status") return { connected: true };
+      if (name === "get_monitor_selection") return { github_monitor_org: "team", github_monitor_repositories: [] };
+      if (name === "github_api_monitor_interval_seconds") return 900;
+      if (name === "github_monitor_publish") return null;
+      throw Error("Unexpected command " + name);
+    },
+    now: () => clock, schedule: () => {},
+    collect: async () => {
+      collections++;
+      return { state: { counts: { running: 1 }, coverage: { jobs: true } }, repositoryCount: 1 };
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  clock += 120_000;
+  await refresh();
+  assert.equal(collections, 1);
+  clock += 780_000;
+  await refresh();
+  assert.equal(collections, 2);
+  await refresh(true);
+  assert.equal(collections, 3);
 });

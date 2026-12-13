@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {validateR2Receipt,deletePublishedArtifacts} from "../scripts/cleanup-published-artifacts.mjs";
+import {validateR2Receipt,deletePublishedArtifacts as deleteExactArtifacts} from "../scripts/cleanup-published-artifacts.mjs";
 
 const BASE = "https://download.morozhenko.com/dist/RepoTicker/";
 const HASH = "a".repeat(64);
 const COMMIT = "b".repeat(40);
+const expectedIds = {"repoticker-linux":101,"repoticker-windows":102,"repoticker-manifest":103};
+const deletePublishedArtifacts = (receipt, token, request) =>
+  deleteExactArtifacts(receipt, token, request, expectedIds);
 // Mirror the exact receipt file lists emitted by r2_release.py.
 const filesFor = (name, ext) => {
   if (name === "repoticker-linux") return [
@@ -78,7 +81,8 @@ test("Given_a_release_When_cleanup_deletes_only_matching_artifacts_and_independe
   const items = new Map([
     [51,[{id:101,name:"repoticker-linux",workflow_run:{id:51,head_sha:COMMIT}},
       {id:111,name:"unrelated-build",workflow_run:{id:51,head_sha:COMMIT}},
-      {id:102,name:"repoticker-windows",workflow_run:{id:51,head_sha:COMMIT}}]]
+      {id:102,name:"repoticker-windows",workflow_run:{id:51,head_sha:COMMIT}},
+      {id:103,name:"repoticker-manifest",workflow_run:{id:51,head_sha:COMMIT}}]]
   ]);
   const deleted=[];
   const request=async (url,options={})=>{
@@ -92,8 +96,8 @@ test("Given_a_release_When_cleanup_deletes_only_matching_artifacts_and_independe
     for(const [run,arr] of items) items.set(run,arr.filter(a=>a.id!==id));
     return {status:204};
   };
-  assert.equal(await deletePublishedArtifacts(receipt(),"token",request),2);
-  assert.deepEqual(deleted,[101,102]);
+  assert.equal(await deletePublishedArtifacts(receipt(),"token",request),3);
+  assert.deepEqual(deleted,[101,102,103]);
   assert.equal(items.get(51).length,1,"unrelated artifacts untouched");
   assert.equal(await deletePublishedArtifacts(receipt(),"token",request),0);
 });
@@ -311,4 +315,48 @@ test("Given_a_release_When_Mode_B_same_archive_ID_reused_for_two_distinct_platfo
   );
   assert.equal(lists,1,"one read-only inventory for both platforms");
   assert.equal(deletes,0,"a duplicated ID must never authorize cleanup");
+});
+
+test("Exact transfer IDs reject substituted or renamed archives before deletion", async () => {
+  for (const artifacts of [
+    [{id:103,name:"repoticker-linux",workflow_run:{id:51,head_sha:COMMIT}}],
+    [{id:101,name:"unrelated-build",workflow_run:{id:51,head_sha:COMMIT}}],
+    [{id:101,name:"repoticker-linux",workflow_run:{id:51,head_sha:COMMIT}},
+     {id:104,name:"repoticker-windows",workflow_run:{id:51,head_sha:COMMIT}}],
+  ]) {
+    let deletes = 0;
+    const request = async (_url, options={}) => {
+      if (options.method === "DELETE") deletes++;
+      return {status:200,json:async()=>({artifacts})};
+    };
+    await assert.rejects(deletePublishedArtifacts(receipt(),"token",request),/identity mismatch/);
+    assert.equal(deletes,0);
+  }
+});
+
+test("Missing or duplicate exact transfer IDs cannot authorize cleanup", async () => {
+  for (const ids of [undefined, {}, {"repoticker-linux":101,"repoticker-windows":101}]) {
+    let calls=0;
+    await assert.rejects(deleteExactArtifacts(receipt(),"token",async()=>{calls++;},ids),
+      /exact transfer artifact IDs/);
+    assert.equal(calls,0);
+  }
+});
+
+test("Manifest identity is checked before any cleanup", async () => {
+  for (const manifest of [
+    {id:104,name:"repoticker-manifest",workflow_run:{id:51,head_sha:COMMIT}},
+    {id:103,name:"repoticker-manifest",workflow_run:{id:51,head_sha:"f".repeat(40)}},
+    {id:103,name:"unrelated",workflow_run:{id:51,head_sha:COMMIT}},
+  ]) {
+    let deletes=0;
+    const request=async (_url, options={})=>{
+      if(options.method==="DELETE")deletes++;
+      return {status:200,json:async()=>({artifacts:[
+        {id:101,name:"repoticker-linux",workflow_run:{id:51,head_sha:COMMIT}},manifest
+      ]})};
+    };
+    await assert.rejects(deletePublishedArtifacts(receipt(),"token",request),/identity mismatch|different build/);
+    assert.equal(deletes,0);
+  }
 });

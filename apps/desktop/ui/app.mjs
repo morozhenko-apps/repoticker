@@ -7,9 +7,13 @@ import { mergeMonitorPresentation, reconcileScanPresentation } from "./monitor-p
 import { placeRepoMenu } from "./repo-menu.mjs";
 import { localeDirection } from "./locale-catalog.mjs";
 import { createScanRefreshQueue, shouldSpinForRepos } from "./scan-refresh.mjs";
-import { ciOutcomeForRepo } from "./ci-status.mjs";
+import { ciOutcomeForRepo, ciStaleReasonForRepo } from "./ci-status.mjs";
+import { githubFailureMessage } from "./github-errors.mjs";
+import { localizedKnownError } from "./locale-errors.mjs";
 import { repoRowIndicator } from "./repo-row-indicator.mjs";
 import { disableBrowserContextMenu } from "./browser-context-menu.mjs";
+import { createNoticeLifetime, excludeConfirmedRepository, withoutRepository } from "./card-interactions.mjs";
+import { createRepositoryUpdates } from "./repository-updates.mjs";
 
 disableBrowserContextMenu(document);
 
@@ -37,6 +41,7 @@ let firstMonitorReady = false;
 let monitorRevision = 0;
 let monitorRequest = 0;
 let snapshot = emptySnapshot;
+const repositoryUpdates = createRepositoryUpdates();
 let cardLanguage = "en";
 let authoritativeSavedLocale = null;
 let lastMetricStatus = compactStatus(null);
@@ -47,6 +52,7 @@ let progress = null;
 let idleTimer = null;
 let cardVisible = false;
 let localScanActive = false;
+let postGitRefreshPending = false;
 let ciStatuses = null;
 function updateReposActivity() {
   const loading = shouldSpinForRepos(localScanActive, firstSnapshotReady);
@@ -83,33 +89,51 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let lastNotice = null;
+const noticeLifetime = createNoticeLifetime(() => clearError());
 function paintNotice() {
   const node = byId("notice");
   if (lastNotice === null) {
     node.hidden = true;
     node.textContent = "";
+    node.removeAttribute("title");
     return;
   }
   // Presentation-only: display can change locales; native values cannot.
   node.textContent = cardNoticeText(cardLanguage, lastNotice);
+  // Keep the full text in the live region for assistive technology,
+  // without opening an uncontrolled browser tooltip.
+  node.removeAttribute("title");
   node.hidden = false;
+}
+function presentNotice() {
+  if (view === "compact") resetQuota();
+  paintNotice();
+  noticeLifetime.arm();
 }
 function showError(message) {
   lastNotice = { kind: "native", message: String(message) };
-  paintNotice();
+  presentNotice();
 }
 function showResizeError(message) {
   lastNotice = { kind: "resize", message: String(message) };
-  paintNotice();
+  presentNotice();
 }
-function showGitOperationErrors(count, message) {
-  lastNotice = { kind: "git", count, message: String(message) };
-  paintNotice();
+function showGitOperationErrors(count) {
+  // Repository-specific state stays in the row; never display raw Git stderr.
+  lastNotice = { kind: "git", count, message: "" };
+  presentNotice();
 }
 function clearError() {
+  noticeLifetime.clear();
   lastNotice = null;
   paintNotice();
 }
+document.addEventListener("pointerdown", () => {
+  if (lastNotice !== null) clearError();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && lastNotice !== null) clearError();
+});
 function addText(parent, tag, value, className = "") {
   const el = document.createElement(tag);
   el.textContent = String(value);
@@ -139,6 +163,13 @@ function showRepoMenu(button, repoPath) {
   if (alreadyOpen) return;
   menuAnchor = button;
   menuRepoPath = repoPath;
+  const repo = snapshot.repositories.find(item => item.path === repoPath);
+  for (const item of repoMenu.querySelectorAll("button")) {
+    if (item.dataset.localeKey === "safeSync")
+      item.disabled = postGitRefreshPending || repo?.fetch_required === true || busy;
+    if (item.dataset.localeKey === "excludeRepo")
+      item.disabled = busy || Boolean(progress && progress.phase !== "finish");
+  }
   // A previous opening may have used another locale or text scale.
   // Recompute intrinsic content size instead of measuring stale inline width.
   repoMenu.style.width = "";
@@ -163,7 +194,8 @@ for (const [key, operation] of [
   ["safeSync", "safe_sync"],
   ["openGithub", "open_github"],
   ["openFolder", "open_folder"],
-  ["copyPath", "copy_path"]
+  ["copyPath", "copy_path"],
+  ["excludeRepo", "exclude_repository"]
 ]) {
   const item = addText(repoMenu, "button", cardText(cardLanguage, key));
   item.dataset.localeKey = key;
@@ -176,11 +208,16 @@ for (const [key, operation] of [
     const nativeActions = {
       open_github: "open_repository_on_github",
       open_folder: "open_repository_folder",
-      copy_path: "copy_repository_path"
+      copy_path: "copy_repository_path",
+      exclude_repository: "exclude_repository"
     };
     if (Object.hasOwn(nativeActions, operation)) {
       try {
-        await invoke(nativeActions[operation], { repoPath: path });
+        if (operation === "exclude_repository") {
+          await excludeFromCard(path);
+        } else {
+          await invoke(nativeActions[operation], { repoPath: path });
+        }
       } catch (error) {
         showError(error);
       }
@@ -191,7 +228,7 @@ for (const [key, operation] of [
 }
 
 repoMenu.addEventListener("keydown", event => {
-  const items = [...repoMenu.querySelectorAll("button")];
+  const items = [...repoMenu.querySelectorAll("button")].filter(item => !item.disabled);
   const current = items.indexOf(document.activeElement);
   let target = null;
   if (event.key === "ArrowDown") target = items[(current + 1) % items.length];
@@ -213,6 +250,10 @@ byId("repo-list").addEventListener("scroll", () => hideRepoMenus(), { passive: t
 window.addEventListener("resize", () => hideRepoMenus());
 
 function paintCiIndicator(row, repo) {
+  row.classList.toggle("is-remote-unavailable", repo.remote_unavailable === true);
+  const remoteMessage = repo.remote_unavailable ? "remoteUnavailable" :
+    repo.fetch_required ? "fetchRequired" : null;
+  row.title = remoteMessage ? repo.path + "\n" + cardText(cardLanguage, remoteMessage) : repo.path;
   const outcome = ciOutcomeForRepo(repo, ciStatuses);
   const indicatorState = repoRowIndicator(repo, outcome);
   const indicator = row.querySelector(".repo-delta");
@@ -222,8 +263,12 @@ function paintCiIndicator(row, repo) {
   const label = indicatorState.kind === "git" ? indicatorState.text :
     indicatorState.kind === "unknown" ? cardText(cardLanguage, "unknown") :
     cardText(cardLanguage, statusKey);
-  indicator.title = label;
-  indicator.setAttribute("aria-label", label);
+  const stale = ciStaleReasonForRepo(repo, ciStatuses);
+  const title = indicatorState.kind === "ci" && stale
+    ? label + "\n" + localizedKnownError(cardLanguage, githubFailureMessage(stale))
+    : label;
+  indicator.title = title;
+  indicator.setAttribute("aria-label", title);
   indicator.classList.toggle("is-git-pending", indicatorState.kind === "git");
   indicator.classList.toggle("is-ci-success", indicatorState.kind === "ci" && outcome === "success");
   indicator.classList.toggle("is-ci-failed", indicatorState.kind === "ci" && outcome === "failure");
@@ -269,6 +314,44 @@ function makeRepoRow(repo) {
   return row;
 }
 
+async function excludeFromCard(path) {
+  if (busy || (progress && progress.phase !== "finish")) return;
+  busy = true;
+  updateActionState();
+  try {
+    await excludeConfirmedRepository(path, {
+      persist: repoPath => invoke("exclude_repository", { repoPath }),
+      remove: repoPath => {
+        const previousCount = snapshot.repositories.length;
+        snapshot = withoutRepository(snapshot, repoPath);
+        const list = byId("repo-list");
+        for (const row of list.querySelectorAll(".repo-row")) {
+          if (row.dataset.repoPath === repoPath) row.remove();
+        }
+        if (!snapshot.repositories.length) {
+          list.replaceChildren();
+          addText(list, "p", snapshot.roots?.length
+            ? cardText(cardLanguage, "noValidRepos")
+            : cardText(cardLanguage, "addRoot"), "empty");
+        }
+        if (lastNotice?.kind === "git") clearError();
+        if (view === "repos" && previousCount !== snapshot.repositories.length) {
+          void invoke("set_card_view", {
+            view: "repos", repositoryCount: snapshot.repositories.length
+          }).catch(showError);
+        }
+        updateActionState();
+      },
+      // Invalidate any pre-exclusion scan, but do not keep Git buttons
+      // disabled while independent local inspection finishes.
+      refresh: () => { void refresh(); }
+    });
+  } finally {
+    busy = false;
+    updateActionState();
+  }
+}
+
 function updateActionState() {
   const hasRepos = snapshot.repositories.length > 0;
   const eligible = syncReadyCommitCount(snapshot.repositories);
@@ -278,15 +361,20 @@ function updateActionState() {
     (isRunning && !fetching) || (!isRunning && !hasRepos);
   byId("fetch-all").title = cardText(cardLanguage,
     fetchCancelling ? "stopping" : fetching ? "fetchCancel" : "fetchTitle");
-  byId("sync-all").disabled = isRunning || eligible === 0;
+  byId("sync-all").disabled = isRunning || postGitRefreshPending || eligible === 0;
+  const reconciling = !isRunning && postGitRefreshPending && localScanActive;
+  byId("sync-all").setAttribute("aria-busy", String(reconciling));
   for (const [operation, id] of [["fetch", "fetch-all"], ["safe_sync", "sync-all"]]) {
     const button = byId(id);
     const active = progress?.operation === operation;
-    button.classList.toggle("is-working", active);
+    const refreshing = operation === "safe_sync" && reconciling;
+    button.classList.toggle("is-working", active || refreshing);
     if (active) {
       const pct = progress.total
         ? Math.round(100 * progress.completed / progress.total) : 0;
       button.querySelector(".action-label").textContent = pct + "%";
+    } else if (refreshing) {
+      button.querySelector(".action-label").textContent = cardText(cardLanguage, "refreshing") + "…";
     } else {
       button.querySelector(".action-label").textContent =
         cardText(cardLanguage, operation === "fetch" ? "fetch" : "safeSync");
@@ -299,9 +387,11 @@ function updateActionState() {
   const count = byId("pull-indicator");
   count.textContent = eligible ? "⇅" + eligible : "⇅";
   count.classList.toggle("has-commits", eligible > 0);
-  byId("sync-all").title = eligible
-    ? cardText(cardLanguage, "syncReady", eligible)
-    : cardText(cardLanguage, "syncUnavailable");
+  byId("sync-all").title = reconciling
+    ? cardText(cardLanguage, "refreshing") + "…"
+    : eligible && !postGitRefreshPending
+      ? cardText(cardLanguage, "syncReady", eligible)
+      : cardText(cardLanguage, "syncUnavailable");
 }
 
 /* A single noninteractive native balloon follows three independent hover
@@ -518,6 +608,7 @@ function render(next) {
   setCardLanguage(authoritativeSavedLocale ?? next.language);
   renderMonitorMetrics(next.runner_state);
   const list = byId("repo-list");
+  const scrollTop = list.scrollTop;
   list.replaceChildren();
   if (!next.repositories.length) {
     addText(list, "p", next.roots?.length
@@ -526,6 +617,7 @@ function render(next) {
   } else {
     for (const repo of next.repositories) list.append(makeRepoRow(repo));
   }
+  list.scrollTop = scrollTop;
   updateActionState();
   if (next.errors?.length) showError(next.errors[0]);
 }
@@ -533,16 +625,20 @@ const refreshSnapshot = createScanRefreshQueue({
   onBusyChange: active => {
     localScanActive = active;
     updateReposActivity();
+    updateActionState();
   },
   // Capture the monitor revision at the START of each native scan.
   // The projection keeps newer remote-only metrics while local Git is read.
   scan: async () => {
     const revision = monitorRevision;
+    const gitRevision = repositoryUpdates.revision();
     const next = await invoke("get_snapshot");
-    return { revision, next };
+    return { revision, next, gitRevision };
   },
-  publish: ({ revision, next }) => {
-    render(reconcileScanPresentation(next, snapshot, revision, monitorRevision));
+  publish: ({ revision, next, gitRevision }) => {
+    postGitRefreshPending = false;
+    render(repositoryUpdates.reconcile(
+      reconcileScanPresentation(next, snapshot, revision, monitorRevision), gitRevision));
     if (!firstSnapshotReady) {
       firstSnapshotReady = true;
       traceStartup("card.snapshot_ready");
@@ -576,7 +672,7 @@ function consumeResults(results) {
   // or a duplicate "N fetched" line. Real Git state is the success indicator.
   const errors = results.filter(item => item.status === "error");
   if (errors.length) {
-    showGitOperationErrors(errors.length, errors[0].message);
+    showGitOperationErrors(errors.length);
   }
 }
 async function cancelActiveFetch() {
@@ -592,8 +688,17 @@ async function cancelActiveFetch() {
   }
   updateActionState();
 }
+function clearGitProgress() {
+  progress = null;
+  fetchCancelling = false;
+  document.querySelectorAll(".repo-row").forEach(row => {
+    row.classList.remove("is-running", "is-finished", "is-failed");
+  });
+}
 async function runGitAction(operation, repoPath = null) {
-  if (busy) return;
+  if (busy || (operation !== "fetch" && postGitRefreshPending)) return;
+  if (operation !== "fetch" && repoPath &&
+      snapshot.repositories.find(item => item.path === repoPath)?.fetch_required) return;
   busy = true;
   progress = { operation, total: 0, completed: 0, path: "", phase: "begin", active: new Set(), done: new Set(), errors: new Set() };
   clearError();
@@ -601,16 +706,17 @@ async function runGitAction(operation, repoPath = null) {
   try {
     const result = await invoke("perform_git_action", { operation, repoPath });
     consumeResults(result);
-    await refresh();
   } catch (error) {
     showError(error);
   } finally {
     busy = false;
-    progress = null;
-    fetchCancelling = false;
+    postGitRefreshPending = true;
+    clearGitProgress();
     updateActionState();
-    render(snapshot);
   }
+  // Git has finished. Restore the action labels now, while the independent
+  // scan refreshes the actual refs. Safe Sync remains gated until publication.
+  await refresh();
 }
 function resetView() {
   resetQuota();
@@ -681,11 +787,21 @@ window.__TAURI__?.event?.listen?.("repoticker-git-progress", event => {
     progress.active.delete(payload.path);
     progress.done.add(payload.path);
     if (payload.status === "error") progress.errors.add(payload.path);
+    snapshot = repositoryUpdates.complete(snapshot, payload.path, payload.repository ?? null);
+    const repo = snapshot.repositories.find(item => item.path === payload.path);
+    // Keep the existing DOM row, focus and drawer scroll position.
+    if (repo) {
+      for (const row of document.querySelectorAll(".repo-row")) {
+        if (row.dataset.repoPath !== repo.path) continue;
+        row.querySelector(".repo-branch").textContent = repo.branch;
+        paintCiIndicator(row, repo);
+        break;
+      }
+    }
   }
   if (payload.phase === "finish") {
-    fetchCancelling = false;
-    // Clear after native tray operations finish; GUI invocations clear in finally.
-    if (!busy) progress = null;
+    postGitRefreshPending = true;
+    clearGitProgress();
   }
   updateActionState();
   // Only paint changed row; do not reconstruct the entire list or reset its scroll.
@@ -699,6 +815,7 @@ window.__TAURI__?.event?.listen?.("repoticker-git-progress", event => {
 window.__TAURI__?.event?.listen?.("repoticker-card-hidden", () => {
   hideRepoMenus();
   cardVisible = false;
+  clearError();
   cancelAutoHide();
   resetQuota();
   stopDragging();
@@ -733,7 +850,9 @@ window.__TAURI__?.event?.listen?.("repoticker-github-scope-changed", refreshMoni
 window.__TAURI__?.event?.listen?.("repoticker-git-action-finished", async event => {
   if (event.payload?.Ok) consumeResults(event.payload.Ok);
   else if (event.payload?.Err) showError(event.payload.Err);
-  progress = null;
+  postGitRefreshPending = true;
+  clearGitProgress();
+  updateActionState();
   await refresh();
 });
 // The persisted locale can be shown before slow local Git discovery.

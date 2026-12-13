@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { syncReadyCommitCount } from "../apps/desktop/ui/view.mjs";
+import { cardText } from "../apps/desktop/ui/card-i18n.mjs";
 import { createScanRefreshQueue, shouldSpinForRepos } from "../apps/desktop/ui/scan-refresh.mjs";
 
 function deferred() {
@@ -100,7 +103,9 @@ test("desktop routes only full local snapshots through single-flight queue", () 
   assert.ok(end > start);
   const section = app.slice(start, end);
   assert.match(section, /scan: async \(\) => \{[\s\S]*invoke\("get_snapshot"\)/);
-  assert.match(section, /const revision = monitorRevision;[\s\S]*return \{ revision, next \}/);
+  assert.match(section, /const revision = monitorRevision;[\s\S]*return \{ revision, next, gitRevision \}/);
+  assert.match(section, /const gitRevision = repositoryUpdates\.revision\(\)/);
+  assert.match(section, /render\(repositoryUpdates\.reconcile\(/);
   assert.match(section, /reconcileScanPresentation\(next, snapshot, revision, monitorRevision\)/);
   assert.match(section, /function refresh\(\) \{\s*return refreshSnapshot\(\)/);
   assert.match(app, /await refresh\(\)/, "manual operations retain an authoritative post-action rescan");
@@ -173,4 +178,43 @@ test("Repos spinner follows uncached source work while list shows subsequent ref
   assert.match(css, /\.repo-glyph \.repo-symbol, \.repo-glyph \.repo-spinner \{ grid-area:1\/1; \}/);
   assert.match(css, /#show-repos\[aria-busy="true"\] \.repo-symbol \{ visibility:hidden; \}/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test("Post-Git reconciliation keeps Fetch available and labels Safe Sync as refreshing", () => {
+  const app = readFileSync(new URL("../apps/desktop/ui/app.mjs", import.meta.url), "utf8");
+  const source = app.slice(app.indexOf("function updateActionState() {"), app.indexOf("\n/* A single noninteractive native balloon"));
+  assert.ok(source.includes("function updateActionState()"));
+  const nodes = new Map();
+  const byId = id => {
+    if (!nodes.has(id)) {
+      const label = { textContent: "" };
+      const attrs = new Map(), classes = new Map();
+      nodes.set(id, { label, attrs, classes, disabled: false,
+        classList: { toggle: (key, active) => classes.set(key, active) },
+        setAttribute: (key, value) => attrs.set(key, value),
+        querySelector: () => label });
+    }
+    return nodes.get(id);
+  };
+  const state = {
+    snapshot: { repositories: [{ upstream: "origin/dev", dirty: false,
+      ahead: 0, behind: 3, sync_state: "behind 3" }] },
+    busy: false, progress: null, fetchCancelling: false,
+    postGitRefreshPending: true, localScanActive: true,
+    byId, cardLanguage: "en", cardText, syncReadyCommitCount
+  };
+  const update = () => runInNewContext(source + "\nupdateActionState();", state);
+  update();
+  assert.equal(byId("fetch-all").disabled, false);
+  assert.equal(byId("sync-all").disabled, true);
+  assert.equal(byId("sync-all").attrs.get("aria-busy"), "true");
+  assert.equal(byId("sync-all").label.textContent, "Refreshing…");
+  state.localScanActive = false;
+  update();
+  assert.equal(byId("sync-all").disabled, true, "failed reconciliation must retain the gate");
+  assert.equal(byId("sync-all").attrs.get("aria-busy"), "false");
+  state.postGitRefreshPending = false;
+  update();
+  assert.equal(byId("sync-all").disabled, false);
+  assert.equal(byId("sync-all").label.textContent, "Safe sync");
 });

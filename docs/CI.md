@@ -24,6 +24,17 @@ Focused tests are appropriate during implementation. Do not rerun the full
 stable suite after every commit. An identified flaky group must be reported
 and tested separately, never silently excluded from required stable checks.
 
+## Post-merge preflight reuse
+
+PRs retain the full applicable Preflight and required result. For ordinary
+pushes, the scope job may reuse only a successful same-repository PR run
+whose tested merge parents and Git tree match the actual integration and
+whose five applicable jobs succeeded before merge. Direct pushes, missing
+or denied evidence, skipped jobs, manual checks and release gates retain
+their existing verification. The scope lookup uses bounded read-only
+GitHub API calls; no added credentials, external service or storage.
+A reused push does not warm trusted branch caches.
+
 ## Release and security boundaries
 
 The version tag must match Cargo, Tauri and locked workspace versions and

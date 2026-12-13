@@ -186,6 +186,7 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
                 ].filter(item => item.full_name.startsWith(
                   monitorOrg === "two" || args.path.includes("/2/") ? "two/" : "one/")) };
               }
+              if (options.installationError) throw Error("Synthetic installation inventory unavailable");
               if (delayedInstallations) return delayedInstallations;
               if (options.installationPages) {
                 const page = Number(args.path.match(/[?&]page=(\d+)/)?.[1] ?? 1);
@@ -306,6 +307,7 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
     releaseInitialConfig: payload => resolveInitialConfig?.(payload),
     rejectInitialConfig: error => rejectInitialConfig?.(error),
     setConfigReadError: value => { options.configReadError = value; },
+    setInstallationError: value => { options.installationError = value; },
     setRelayCommitError: value => { options.relayCommitError = value; },
     setRelayStatusError: value => { options.relayStatusError = value; },
     setAuthStatusError: value => { options.authStatusError = value; },
@@ -2967,5 +2969,112 @@ test("Given failed postcommit Keyring status read When clearing Relay Then do no
     assert.equal(ui.closed, false, "failure to verify cleanup must not report success");
     assert.equal(ui.connectionMode, "polling");
     assert.equal(ui.relayStored, false);
+  } finally { ui.restore(); }
+});
+
+test("Saved Hybrid to Simple to Hybrid reconfiguration works when installation inventory is unavailable", async () => {
+  const ui = await fixture("hybrid-roundtrip-inventory-failed", true, ["one/core"], {
+    connectionMode: "hybrid", relayUrl: "https://worker.example.com/", relayStored: true
+  });
+  try {
+    const mode = ui.node("github-connection-mode");
+    const url = ui.node("github-worker-url");
+    const secret = ui.node("relay-secret-mask");
+    mode.value = "polling";
+    await mode.fire("change");
+    await ui.node("apply-settings").fire("click");
+    assert.equal(ui.connectionMode, "polling");
+    assert.equal(ui.relayStored, false);
+    assert.equal(ui.relayUrl, "");
+    ui.setInstallationError(true);
+    await ui.dispatchOpened();
+    assert.match(ui.node("github-auth-message").textContent, /cannot list available installations/i);
+    assert.equal(ui.node("github-account-name").value, "one");
+    assert.equal(ui.node("github-account-name").hidden, false);
+    assert.equal(ui.node("github-monitor-scope").hidden, true);
+    mode.value = "hybrid";
+    await mode.fire("change");
+    url.value = "https://worker.example.com/";
+    await url.fire("input");
+    secret.value = "A".repeat(64);
+    await secret.fire("input");
+    assert.equal(ui.node("apply-settings").disabled, false);
+    assert.equal(ui.relayStored, false, "editing must not persist the secret");
+    await ui.node("apply-settings").fire("click");
+    assert.equal(ui.connectionMode, "hybrid");
+    assert.equal(ui.relayStored, true);
+    assert.equal(ui.relayUrl, "https://worker.example.com/");
+    assert.equal(ui.monitorOrg, "one");
+    assert.deepEqual(ui.monitorRepositories, ["one/core"]);
+    assert.equal(ui.calls.filter(([name]) => name === "relay_stage_secret").length, 1);
+    assert.equal(ui.calls.filter(([name]) => name === "close_settings").length, 2);
+    assert.ok(!ui.calls.some(([name]) => name === "github_set_monitor_org"),
+      "unavailable inventory cannot authorize a new selection");
+  } finally { ui.restore(); }
+});
+
+test("Existing saved scope does not require the pending installation inventory to configure Hybrid", async () => {
+  const ui = await fixture("hybrid-saved-scope-pending-inventory", true, [], {
+    deferInstallations: true
+  });
+  try {
+    ui.node("github-connection-mode").value = "hybrid";
+    await ui.node("github-connection-mode").fire("change");
+    ui.node("github-worker-url").value = "https://worker.example.com/";
+    await ui.node("github-worker-url").fire("input");
+    ui.node("relay-secret-mask").value = "A".repeat(64);
+    await ui.node("relay-secret-mask").fire("input");
+    assert.equal(ui.node("apply-settings").disabled, false);
+    assert.ok(!ui.calls.some(([name]) => name === "github_set_monitor_org"));
+  } finally {
+    ui.releaseInstallations({ installations: [] });
+    await tick();
+    await tick();
+    ui.restore();
+  }
+});
+
+test("Unavailable installation inventory cannot supply a missing saved scope for Hybrid", async () => {
+  const ui = await fixture("hybrid-no-scope-unavailable-inventory", true, [], {
+    initialMonitorOrg: null, installationError: true
+  });
+  try {
+    ui.node("github-connection-mode").value = "hybrid";
+    await ui.node("github-connection-mode").fire("change");
+    ui.node("github-worker-url").value = "https://worker.example.com/";
+    await ui.node("github-worker-url").fire("input");
+    ui.node("relay-secret-mask").value = "A".repeat(64);
+    await ui.node("relay-secret-mask").fire("input");
+    assert.equal(ui.node("apply-settings").disabled, true);
+    assert.match(ui.node("relay-connection-detail").textContent, /monitoring account is not configured/);
+    await ui.node("apply-settings").fire("click");
+    assert.ok(!ui.calls.some(([name]) => ["save_settings", "relay_stage_secret", "github_set_monitor_org"].includes(name)));
+  } finally { ui.restore(); }
+});
+
+test("Invalid Hybrid input explains the disabled OK without echoing credential text", async () => {
+  const ui = await fixture("hybrid-invalid-input-reason", true);
+  try {
+    ui.node("github-connection-mode").value = "hybrid";
+    await ui.node("github-connection-mode").fire("change");
+    const url = ui.node("github-worker-url");
+    const secret = ui.node("relay-secret-mask");
+    const detail = ui.node("relay-connection-detail");
+    url.value = "http://worker.example.com/";
+    await url.fire("input");
+    assert.match(detail.textContent, /Worker URL is invalid/);
+    url.value = "https://worker.example.com/";
+    await url.fire("input");
+    assert.match(detail.textContent, /Relay secret not configured/);
+    secret.value = "INVALID_SYNTHETIC!";
+    await secret.fire("input");
+    assert.match(detail.textContent, /32-256 base64url/);
+    assert.doesNotMatch(detail.textContent, /INVALID_SYNTHETIC/);
+    assert.equal(ui.node("apply-settings").disabled, true);
+    secret.value = "A".repeat(64);
+    await secret.fire("input");
+    assert.equal(ui.node("apply-settings").disabled, false);
+    assert.doesNotMatch(detail.textContent, /32-256 base64url|URL is invalid/);
+    assert.ok(!ui.calls.some(([name]) => name === "relay_stage_secret"));
   } finally { ui.restore(); }
 });

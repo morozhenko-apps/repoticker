@@ -116,7 +116,8 @@ function syncWorkerControls() {
     detailKey = RELAY_FAILURE_DETAILS.unavailable;
   }
   detail.hidden = !detailKey;
-  detail.textContent = detailKey ? t(detailKey) : "";
+  const draftProblem = pendingHybridChanges && draft ? relayDraftProblem() : "";
+  detail.textContent = [detailKey, draftProblem].filter(Boolean).map(t).join(" ");
 }
 function applyRelayPhase(status) {
   const phase = typeof status === "string" ? status : status?.phase;
@@ -419,12 +420,17 @@ function clearMonitorScopes() {
   ++monitorScopesRevision;
   ++repoInventoryRevision;
   availableAccounts = new Map();
+  selectedScope = null;
   repoInventory = [];
   repoInventoryReady = false;
   repoInventoryComplete = false;
   byId("github-monitor-scope-row").hidden = true;
   byId("github-account-name").value = "";
-  byId("github-monitor-scope").hidden = true;
+  byId("github-account-name").hidden = true;
+  const select = byId("github-monitor-scope");
+  select.replaceChildren();
+  select.value = "";
+  select.hidden = true;
   byId("github-repo-controls").hidden = true;
 }
 
@@ -435,6 +441,14 @@ async function refreshMonitorScopes() {
   if (!githubConnected) {
     clearMonitorScopes();
     return;
+  }
+  // The persisted, already authorized selection is not a new account choice.
+  // Show it without manufacturing an installation ID while inventory loads.
+  if (!githubScopeTouched && selectedScope && availableAccounts.size === 0) {
+    const display = byId("github-account-name");
+    display.value = selectedScope;
+    display.hidden = false;
+    byId("github-monitor-scope").hidden = true;
   }
   try {
     // The same bounded, permission-aware installation inventory is used
@@ -505,6 +519,7 @@ async function refreshMonitorScopes() {
   } catch {
     if (revision !== monitorScopesRevision || !githubConnected) return;
     githubMessage("GitHub authorized; cannot list available installations.", true);
+    updateApply();
   }
 }
 
@@ -799,18 +814,28 @@ function validRelayUrl(value) {
     return false;
   }
 }
-function validRelayDraft() {
-  if (!draft) return false;
-  // An unused relay URL must never block independent CI or polling settings.
-  if (draft.connectionMode !== "hybrid") return true;
+function relayDraftProblem() {
+  if (!draft || draft.connectionMode !== "hybrid") return "";
+  if (draft.relayUrl === "" || !validRelayUrl(draft.relayUrl))
+    return RELAY_FAILURE_DETAILS.invalid_url;
+  if (!githubConnected || disconnectPending) return RELAY_FAILURE_DETAILS.github;
+  if (!selectedScope) return RELAY_FAILURE_DETAILS.scope;
   const field = byId("relay-secret-mask");
   const candidate = field.type === "password" ? field.value : "";
   const candidateValid = (32 <= candidate.length && candidate.length <= 256) &&
     /^[A-Za-z0-9_-]+$/.test(candidate);
   const secretReady = relaySecretConfigured === true || candidateValid ||
     (relaySecretTouched && relaySecretConfigured === false);
-  return validRelayUrl(draft.relayUrl) && draft.relayUrl !== "" &&
-    secretReady && githubConnected && !disconnectPending && !!selectedScope;
+  if (secretReady) return "";
+  if (relaySecretConfigured === null) return "Relay secret unavailable";
+  return candidate ? "Relay secret must be 32-256 base64url characters." :
+    "Relay secret not configured";
+}
+function validRelayDraft() {
+  if (!draft) return false;
+  // An unused relay URL must never block independent CI or polling settings.
+  if (draft.connectionMode !== "hybrid") return true;
+  return relayDraftProblem() === "";
 }
 function syncConnectionAvailability() {
   const mode = byId("github-connection-mode");
@@ -967,7 +992,12 @@ async function refresh() {
     selectedRepoNames = new Set(originalRepoNames);
     repoMode = originalRepoNames.length ? "selected" : "all";
     repoChoiceTouched = false;
-    selectedScope = null;
+    // Invalidate prior-session inventory, but do not erase a persisted scope
+    // just because GitHub's installation list is slow or temporarily unavailable.
+    clearMonitorScopes();
+    selectedScope = githubWasConnectedAtOpen &&
+      typeof githubScopeAtOpen === "string" && validRepoName(githubScopeAtOpen)
+      ? githubScopeAtOpen : null;
     original = {
       roots: [...(snapshot.roots || [])],
       language: snapshot.language || "en",

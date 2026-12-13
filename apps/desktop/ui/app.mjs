@@ -362,14 +362,19 @@ function updateActionState() {
   byId("fetch-all").title = cardText(cardLanguage,
     fetchCancelling ? "stopping" : fetching ? "fetchCancel" : "fetchTitle");
   byId("sync-all").disabled = isRunning || postGitRefreshPending || eligible === 0;
+  const reconciling = !isRunning && postGitRefreshPending && localScanActive;
+  byId("sync-all").setAttribute("aria-busy", String(reconciling));
   for (const [operation, id] of [["fetch", "fetch-all"], ["safe_sync", "sync-all"]]) {
     const button = byId(id);
     const active = progress?.operation === operation;
-    button.classList.toggle("is-working", active);
+    const refreshing = operation === "safe_sync" && reconciling;
+    button.classList.toggle("is-working", active || refreshing);
     if (active) {
       const pct = progress.total
         ? Math.round(100 * progress.completed / progress.total) : 0;
       button.querySelector(".action-label").textContent = pct + "%";
+    } else if (refreshing) {
+      button.querySelector(".action-label").textContent = cardText(cardLanguage, "refreshing") + "…";
     } else {
       button.querySelector(".action-label").textContent =
         cardText(cardLanguage, operation === "fetch" ? "fetch" : "safeSync");
@@ -382,9 +387,11 @@ function updateActionState() {
   const count = byId("pull-indicator");
   count.textContent = eligible ? "⇅" + eligible : "⇅";
   count.classList.toggle("has-commits", eligible > 0);
-  byId("sync-all").title = eligible
-    ? cardText(cardLanguage, "syncReady", eligible)
-    : cardText(cardLanguage, "syncUnavailable");
+  byId("sync-all").title = reconciling
+    ? cardText(cardLanguage, "refreshing") + "…"
+    : eligible && !postGitRefreshPending
+      ? cardText(cardLanguage, "syncReady", eligible)
+      : cardText(cardLanguage, "syncUnavailable");
 }
 
 /* A single noninteractive native balloon follows three independent hover
@@ -618,6 +625,7 @@ const refreshSnapshot = createScanRefreshQueue({
   onBusyChange: active => {
     localScanActive = active;
     updateReposActivity();
+    updateActionState();
   },
   // Capture the monitor revision at the START of each native scan.
   // The projection keeps newer remote-only metrics while local Git is read.

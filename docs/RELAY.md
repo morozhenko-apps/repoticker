@@ -37,6 +37,14 @@ fallback. A local application failure must not silently mutate Git state.
 Only a successful authorized Settings transaction may replace the persisted
 connection mode or relay credential.
 
+Settings reuses the already persisted monitoring account from the native
+configuration when the existing GitHub authorization is confirmed. A slow or
+failed installation inventory must not erase that account or prevent a relay-only
+edit. No new account or repository selection may be authorized from unavailable
+inventory, and unchanged selections are not rewritten. Show bounded validation
+reasons for incomplete Hybrid configuration before OK; preserve native URL,
+credential and scope checks.
+
 See [security](SECURITY.md) and [architecture](ARCHITECTURE.md) for durable
 product contracts. Historical design notes and acceptance evidence remain
 in Git history, not in the public operational guide.

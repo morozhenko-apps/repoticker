@@ -1,10 +1,10 @@
 # RepoTicker releases
 
-## Current release: v1.1.0
+## Current release: v1.1.1
 
-RepoTicker v1.1.0 was published on 17 November 2026 from the approved `main` release commit. It is the stable Linux and Windows desktop release.
+RepoTicker v1.1.1 was published on 13 December 2026 from the approved `main` release commit. It is the stable Linux and Windows desktop release.
 
-- [Release notes](https://github.com/morozhenko-apps/repoticker/releases/tag/v1.1.0)
+- [Release notes](https://github.com/morozhenko-apps/repoticker/releases/tag/v1.1.1)
 - [Linux DEB and signed APT repository](https://download.morozhenko.com/dist/RepoTicker/linux/)
 - [Distribution manifest and SHA-256 hashes](https://download.morozhenko.com/dist/RepoTicker/latest.json)
 

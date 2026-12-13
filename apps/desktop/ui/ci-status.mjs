@@ -9,11 +9,12 @@ const identity = fullName => {
   return parts.map(part => part.toLowerCase());
 };
 
-export function projectLatestCiStatuses(account, observations) {
+export function projectLatestCiStatuses(account, observations, previous = null) {
   if (typeof account !== "string" || !NAME.test(account) ||
       account === "." || account === ".." || !Array.isArray(observations) ||
       observations.length > 100) return null;
   const outcomes = new Map();
+  const stale = new Map();
   for (const result of observations) {
     const parts = identity(result?.repository);
     if (!parts || parts[0] !== account.toLowerCase() ||
@@ -23,9 +24,18 @@ export function projectLatestCiStatuses(account, observations) {
     const conclusion = result.error ? null : result.runs?.[0]?.conclusion;
     const outcome = conclusion === "success" || conclusion === "failure"
       ? conclusion : null;
-    outcomes.set(parts.join("/"), outcome);
+    const key = parts.join("/");
+    const prior = previous?.account === account.toLowerCase() && previous.outcomes instanceof Map
+      ? previous.outcomes.get(key) : null;
+    if (result.error && ["rate_limited", "network"].includes(result.reason) &&
+        ["success", "failure"].includes(prior)) {
+      outcomes.set(key, prior);
+      stale.set(key, result.reason);
+    } else {
+      outcomes.set(key, outcome);
+    }
   }
-  return { account: account.toLowerCase(), outcomes };
+  return { account: account.toLowerCase(), outcomes, ...(stale.size ? { stale } : {}) };
 }
 
 export function ciOutcomeForRepo(repo, statuses) {
@@ -33,4 +43,25 @@ export function ciOutcomeForRepo(repo, statuses) {
   if (!parts || !statuses || parts[0] !== statuses.account ||
       !(statuses.outcomes instanceof Map)) return null;
   return statuses.outcomes.get(parts.join("/")) ?? null;
+}
+
+export function markCiStatusesStale(statuses, reason, scope = null) {
+  if (!statuses || !["rate_limited", "network"].includes(reason)) return null;
+  if (scope && (scope.organization?.toLowerCase() !== statuses.account ||
+      !Array.isArray(scope.repositories))) return null;
+  const allowed = scope ? new Set(scope.repositories.map(name => name.toLowerCase())) : null;
+  const stale = new Map();
+  const outcomes = new Map();
+  for (const [key, outcome] of statuses.outcomes) {
+    if (allowed && !allowed.has(key)) continue;
+    outcomes.set(key, outcome);
+    if (["success", "failure"].includes(outcome)) stale.set(key, reason);
+  }
+  return { ...statuses, outcomes, stale };
+}
+
+export function ciStaleReasonForRepo(repo, statuses) {
+  const parts = identity(repo?.github_repo);
+  if (!parts || statuses?.account !== parts[0] || !(statuses.stale instanceof Map)) return null;
+  return statuses.stale.get(parts.join("/")) ?? null;
 }

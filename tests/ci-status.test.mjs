@@ -51,3 +51,19 @@ test("CI status treats non-failure conclusions, provider gaps and out-of-scope r
     assert.equal(ciOutcomeForRepo({ github_repo: "team/" + repo }, statuses), null);
   assert.equal(projectLatestCiStatuses("team", [] ).outcomes.size, 0);
 });
+
+test("temporary completed-run failures retain only the same repository outcome", () => {
+  const prior = projectLatestCiStatuses("team", [result("team/a", "success"), result("team/b", "failure")]);
+  const next = projectLatestCiStatuses("team", [
+    { repository: "team/a", error: "unavailable", reason: "rate_limited" },
+    { repository: "team/b", error: "unavailable" },
+    { repository: "team/c", error: "unavailable", reason: "network" }
+  ], prior);
+  assert.equal(ciOutcomeForRepo({ github_repo: "team/a" }, next), "success");
+  assert.equal(next.stale.get("team/a"), "rate_limited");
+  assert.equal(ciOutcomeForRepo({ github_repo: "team/b" }, next), null);
+  assert.equal(ciOutcomeForRepo({ github_repo: "team/c" }, next), null);
+  assert.equal(projectLatestCiStatuses("other", [
+    { repository: "other/a", error: "unavailable", reason: "network" }
+  ], prior).outcomes.get("other/a"), null);
+});

@@ -1,5 +1,5 @@
 import { collectRecentCompleted, createCiFailureTracker } from "./ci-failure-events.mjs";
-import { projectLatestCiStatuses } from "./ci-status.mjs";
+import { markCiStatusesStale, projectLatestCiStatuses } from "./ci-status.mjs";
 import { collectRunnerState } from "./runner-collector.mjs";
 import { listAvailableInstallations } from "./github-installations.mjs";
 export { listAvailableInstallations } from "./github-installations.mjs";
@@ -80,12 +80,9 @@ export async function collectForAccount({
   const repos = await listInstalledRepositories(
     get, install.name, install.id, selectedRepositories
   );
-  if (selectedRepositories.length && !repos.complete) {
-    return { state: null, repositoryCount: selectedRepositories.length,
-      reason: "Some selected GitHub repositories are unavailable." };
-  }
-  if (!repos.items.length) {
-    return { state: null, reason: "No accessible repositories for " + install.name + "." };
+  const missingSelection = selectedRepositories.length > 0 && !repos.complete;
+  if (!repos.items.length && !missingSelection) {
+    return { state: null, reason: "No accessible repositories." };
   }
   const previous = previousState?.scope?.organization === install.name &&
     JSON.stringify(previousState?.scope?.repositories) === JSON.stringify(repos.items)
@@ -94,8 +91,10 @@ export async function collectForAccount({
     org: install.name, repositories: repos.items, get,
     maxRunnerPages: 10, maxRunPages: 2, maxJobPages: 2,
     maxActiveRunsPerRepo: 30, concurrency: 4,
-    kind, previousState: previous,
+    kind: missingSelection && !repos.items.length ? "runners" : kind,
+    previousState: previous,
   });
+  if (!state || !Array.isArray(state.errors)) throw Error("Invalid monitor collection.");
   if (!repos.complete && kind !== "runners") {
     // The repository inventory is not exhaustive: the entire task
     // group is unknown, including lane confidence and observed counts.
@@ -104,13 +103,18 @@ export async function collectForAccount({
     state = invalidateMetricGroup(state, "tasks");
     state.errors.push({ scope: "repositories", reason: "incomplete" });
   }
+  if (missingSelection && kind === "runners") {
+    state.errors.push({ scope: "repositories", reason: "incomplete" });
+  }
   const failure = mostImportantGithubFailure(state.errors);
   const runnerOnlyPermissionDenied = state.errors.some(error =>
     error.scope === "runners" && error.reason === "permission_denied"
   ) && state.errors.every(error => error.scope === "runners");
-  return { state, repositoryCount: repos.items.length, failure, reason: failure
-    ? githubFailureMessage(failure, runnerOnlyPermissionDenied ? "runners" : "monitor")
-    : null };
+  return { state, ...(missingSelection ? { missingSelection: true } : {}), repositoryCount: missingSelection ? selectedRepositories.length : repos.items.length,
+    failure, reason: failure === "incomplete" && missingSelection
+      ? "Some selected GitHub repositories are unavailable."
+      : failure ? githubFailureMessage(failure, runnerOnlyPermissionDenied ? "runners" : "monitor")
+        : null };
 }
 
 
@@ -183,17 +187,58 @@ export function invalidateMetricGroup(previous, kind) {
   return clone;
 }
 
+const transientFailure = reason => reason === "rate_limited" || reason === "network";
+
+// Retained facts are presentation-only. Live collection and notifications
+// never consume this projection.
+export function retainMonitorPresentation(previous, next, kind, reason) {
+  if (!previous) return next;
+  const temporary = transientFailure(reason);
+  if (!next) {
+    if (!temporary) return next;
+    return {
+      ...previous,
+      staleRunners: kind !== "tasks" ? previous.coverage?.runners === true : previous.staleRunners === true,
+      staleTasks: kind !== "runners" ? previous.coverage?.jobs === true : previous.staleTasks === true
+    };
+  }
+  if (!previous.scope?.organization || previous.scope.organization !== next.scope?.organization ||
+      JSON.stringify(previous.scope.repositories) !== JSON.stringify(next.scope?.repositories)) return next;
+  let presentation = next;
+  const keepRunners = previous.coverage?.runners === true &&
+    (kind === "tasks" || (temporary && next.coverage?.runners !== true));
+  const keepTasks = previous.coverage?.jobs === true &&
+    (kind === "runners" || (temporary && next.coverage?.jobs !== true));
+  if (keepRunners) presentation = mergeMetricGroup(previous, presentation, "tasks");
+  if (keepTasks) presentation = mergeMetricGroup(previous, presentation, "runners");
+  return {
+    ...presentation,
+    staleRunners: keepRunners && (kind === "tasks" ? previous.staleRunners === true : temporary),
+    staleTasks: keepTasks && (kind === "runners" ? previous.staleTasks === true : temporary)
+  };
+}
+
 export function startGithubMonitoring({ invoke, event, onError = () => {},
   collect = collectForAccount, schedule = setInterval, onStage = () => {},
   onRefreshState = () => {}, onCiStatus = null, now = () => Date.now() }) {
   let busy = false;
   let rerunKind = null;
   let lastState = null;
+  let lastPresented = null;
+  let lastCiStatuses = null;
+  function showCiStatuses(next) {
+    lastCiStatuses = next;
+    onCiStatus?.(next);
+  }
+  function retainCiStatuses(reason, scope = null) {
+    showCiStatuses(markCiStatusesStale(lastCiStatuses, reason, scope));
+  }
   let lastAttempt = 0;
   let lastFullAttempt = 0;
   let lastRunnerAttempt = 0;
   let cooldownUntil = 0;
   let minIntervalMs = monitorRefreshDelay(100);
+  let budgetIntervalMs = 0;
   let relayOnline = false;
   let fullReconciliationHealthy = false;
   let hasPublishedResult = false;
@@ -213,10 +258,22 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     publicationTail = write;
     return write;
   }
+  async function publishObservation(next, message, kind, reason, revision, authorized = true) {
+    const presentation = authorized
+      ? retainMonitorPresentation(lastPresented, next, kind, reason) : null;
+    const detail = reason === "rate_limited" && cooldownUntil > now()
+      ? githubFailureMessage("rate_limited") + " Retry after: " + new Date(cooldownUntil).toISOString()
+      : message;
+    await publish(authorized, presentation, detail, revision);
+    if (revision === selectionRevision) lastPresented = presentation;
+  }
   function invalidatePresentation(message) {
     ciTracker.reset();
-    onCiStatus?.(null);
+    showCiStatuses(null);
+    lastPresented = null;
     selectionRevision++;
+    budgetIntervalMs = 0;
+    minIntervalMs = monitorRefreshDelay(100);
     fullReconciliationHealthy = false;
     hasPublishedResult = false;
     lastState = null;
@@ -235,18 +292,26 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       onError(error);
     }
   }
-  async function refresh(force = false, kind = "all") {
+  async function refresh(force = false, kind = "all", automatic = false) {
     if (!["all", "runners", "tasks"].includes(kind)) return;
+    const recoveryDue = cooldownUntil > 0 && now() >= cooldownUntil;
+    if (automatic && !recoveryDue && budgetIntervalMs > 0 &&
+        now() - lastAttempt < budgetIntervalMs) return;
     if (busy) {
       if (force) rerunKind = rerunKind && rerunKind !== kind ? "all" : kind;
       return;
     }
-    if (!force) {
+    if (!force && !recoveryDue) {
+      if (now() < cooldownUntil) return;
       const lastForGroup = kind === "all" ? lastFullAttempt :
         kind === "runners" ? lastRunnerAttempt : lastAttempt;
       const interval = kind === "all" && relayOnline && fullReconciliationHealthy
-        ? HYBRID_FULL_RECONCILE_MS : minIntervalMs;
+        ? Math.max(HYBRID_FULL_RECONCILE_MS, minIntervalMs) : minIntervalMs;
       if (now() - lastForGroup < interval) return;
+    }
+    if (recoveryDue) {
+      cooldownUntil = 0;
+      budgetIntervalMs = 0;
     }
     busy = true;
     onRefreshState(kind, true);
@@ -269,7 +334,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       if (!authorized) {
         if (kind === "all") fullReconciliationHealthy = false;
         ciTracker.reset();
-        onCiStatus?.(null);
+        showCiStatuses(null);
+        lastPresented = null;
         hasPublishedResult = false;
         lastState = null;
         await publish(false, null, null, revision);
@@ -279,10 +345,15 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       // "Connect GitHub" while an authorized account is loading.
       if (now() < cooldownUntil) {
         if (kind === "all") fullReconciliationHealthy = false;
-        if (kind !== "runners") onCiStatus?.(null);
-        await publish(true, invalidateMetricGroup(lastState, kind),
-          githubFailureMessage("rate_limited"), revision);
-        lastState = invalidateMetricGroup(lastState, kind);
+        if (kind !== "runners") {
+          retainCiStatuses("rate_limited");
+          ciTracker.reset();
+        }
+        const next = invalidateMetricGroup(lastState, kind);
+        await publishObservation(next, githubFailureMessage("rate_limited"),
+          kind, "rate_limited", revision);
+        if (revision !== selectionRevision) return;
+        lastState = next;
         hasPublishedResult = true;
         return;
       }
@@ -300,12 +371,41 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       });
       if (revision !== selectionRevision) return;
       if (first) onStage("monitor.collect_ready");
-      minIntervalMs = monitorRefreshDelay(result.repositoryCount ?? 100);
+      const repositoryCount = result.repositoryCount ?? 100;
+      minIntervalMs = monitorRefreshDelay(repositoryCount);
+      budgetIntervalMs = 0;
+      // This is a local IPC snapshot of response headers, not another API call.
+      try {
+        const seconds = await invoke("github_api_monitor_interval_seconds", { repositoryCount });
+        if (revision !== selectionRevision) return;
+        if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86_400 &&
+            seconds * 1000 > minIntervalMs) {
+          budgetIntervalMs = seconds * 1000;
+          minIntervalMs = budgetIntervalMs;
+        }
+      } catch (_) {
+        // Older native runtime: retain the existing bounded base interval.
+      }
+      if (revision !== selectionRevision) return;
       await applyCooldown(result.failure);
+      if (revision !== selectionRevision) return;
+      if (result.failure === "unauthorized") {
+        ciTracker.reset();
+        showCiStatuses(null);
+        lastState = null;
+        lastPresented = null;
+        fullReconciliationHealthy = false;
+        await publishObservation(null, result.reason, "all", null, revision);
+        if (revision === selectionRevision) hasPublishedResult = true;
+        return;
+      }
       const next = result.state
         ? mergeMetricGroup(lastState, result.state, kind)
         : invalidateMetricGroup(lastState, kind);
-      await publish(true, next, result.reason, revision);
+      const retainReason = result.state?.errors?.some(error =>
+        ["unauthorized", "permission_denied", "not_found"].includes(error.reason))
+        ? null : result.failure;
+      await publishObservation(next, result.reason, kind, retainReason, revision);
       if (revision === selectionRevision) {
         lastState = next;
         hasPublishedResult = true;
@@ -335,14 +435,35 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         next.scope?.organization && Array.isArray(next.scope.repositories);
       // The status read is independent of notification opt-in and uses the
       // same bounded API snapshot as notifications when they are enabled.
-      if (trustedCiRead && (notificationsEnabled || onCiStatus)) {
+      const independentCiRead = result.missingSelection === true &&
+        revision === selectionRevision && kind !== "runners" &&
+        next?.scope?.organization && next.scope.repositories?.length > 0 &&
+        !["unauthorized", "rate_limited", "network"].includes(result.failure);
+      if ((trustedCiRead || (independentCiRead && onCiStatus)) &&
+          (notificationsEnabled || onCiStatus)) {
         const observations = await collectRecentCompleted({
           get, account: next.scope.organization,
           repositories: next.scope.repositories, maxPages: 1
         });
         if (revision !== selectionRevision) return;
-        onCiStatus?.(projectLatestCiStatuses(next.scope.organization, observations));
-        if (notificationsEnabled) {
+        if (observations.some(item => item.reason === "unauthorized")) {
+          ciTracker.reset();
+          showCiStatuses(null);
+          lastState = null;
+          lastPresented = null;
+          fullReconciliationHealthy = false;
+          await publishObservation(null, githubFailureMessage("unauthorized"), "all", null, revision);
+          return;
+        }
+        const completedFailure = observations.some(item => item.reason === "rate_limited");
+        if (completedFailure) {
+          fullReconciliationHealthy = false;
+          await applyCooldown("rate_limited");
+        }
+        if (revision !== selectionRevision) return;
+        showCiStatuses(projectLatestCiStatuses(next.scope.organization, observations, lastCiStatuses));
+        if (!trustedCiRead || completedFailure) ciTracker.reset();
+        if (notificationsEnabled && trustedCiRead && !completedFailure) {
           const alerts = ciTracker.observe({
             account: next.scope.organization,
             repositories: next.scope.repositories,
@@ -357,24 +478,28 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
           }
         }
       } else if (revision === selectionRevision && kind !== "runners") {
-        // Missing trustworthy coverage invalidates old green/red indicators.
-        onCiStatus?.(null);
+        if (transientFailure(retainReason)) retainCiStatuses(retainReason, next?.scope);
+        else showCiStatuses(null);
         ciTracker.reset();
       }
     } catch (error) {
       if (revision !== selectionRevision) return;
       if (kind === "all") fullReconciliationHealthy = false;
-      if (kind !== "runners") {
+      const reason = githubFailureReason(error);
+      if (kind !== "runners" || reason === "unauthorized") {
         ciTracker.reset();
-        onCiStatus?.(null);
+        if (authorized && transientFailure(reason)) retainCiStatuses(reason);
+        else showCiStatuses(null);
       }
       if (first) onStage("monitor.failed");
-      const reason = githubFailureReason(error);
       await applyCooldown(reason);
-      // A failed live refresh must never keep old counts appearing current.
-      const next = invalidateMetricGroup(lastState, kind);
-      await publish(authorized, next,
-        githubFailureMessage(reason), revision).catch(onError);
+      if (revision !== selectionRevision) return;
+      // Keep old verified timestamps in the presentation only.
+      const affected = reason === "unauthorized" ? "all" : kind;
+      const next = invalidateMetricGroup(lastState, affected);
+      if (reason === "unauthorized") lastPresented = null;
+      await publishObservation(next, githubFailureMessage(reason), affected,
+        reason, revision, authorized).catch(onError);
       if (revision === selectionRevision) {
         lastState = next;
         hasPublishedResult = true;
@@ -399,7 +524,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   event?.listen?.("repoticker-github-scope-changed", () => {
     invalidatePresentation("Checking GitHub connection...");
   });
-  event?.listen?.("repoticker-config-changed", () => {
+  event?.listen?.("repoticker-config-changed", evt => {
+    if (evt?.payload?.localRepositoriesOnly === true) return;
     // Settings may enable/disable notifications independently of the account.
     // Invalidate old authorized observations before the next config-only read.
     invalidatePresentation("Checking GitHub connection...");
@@ -415,7 +541,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       fullReconciliationHealthy = false;
       // A failed WebSocket may have lost hints; immediately reconcile with
       // REST, still subject to the global GitHub API cooldown.
-      void refresh(true, "all");
+      void refresh(true, "all", true);
     }
   }
   event?.listen?.("repoticker-relay-state", evt => {
@@ -443,7 +569,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     }
     lastRelay[kind] = timestamp;
     trailingRelayTasks = false;
-    void refresh(true, kind);
+    void refresh(true, kind, true);
   });
 
   // One cheap scheduling tick: keep runner capacity fresh, use relay hints
@@ -461,7 +587,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         now() >= cooldownUntil) {
       trailingRelayTasks = false;
       lastRelay.tasks = now();
-      void refresh(true, "tasks");
+      void refresh(true, "tasks", true);
     }
   }, REFRESH_MS);
   event?.listen?.("repoticker-card-shown", () => { void refresh(); });

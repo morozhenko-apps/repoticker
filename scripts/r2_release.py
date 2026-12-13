@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import io
 import urllib.request
 import zlib
 
@@ -149,16 +151,9 @@ def verify_signed_apt_indexes(inrelease, index):
 
 
 
-def verify_apt_package_catalog(packages, compressed, pool, version):
-    """Bind APT's signed single-package index to the exact approved DEB.
-
-    The caller must first authenticate InRelease and confirm its SHA256
-    records for both index files. Independent signatures over two files
-    do not establish that either describes the correct package, nor
-    that the compressed variant contains the same index bytes.
-    """
+def parse_apt_catalog(data):
     try:
-        lines = packages.read_text(encoding="utf8").splitlines()
+        lines = data.decode("utf8").splitlines()
     except UnicodeError as error:
         raise ValueError("APT package catalog is not valid UTF-8") from error
     critical = {"Package", "Version", "Architecture", "Filename", "Size", "SHA256"}
@@ -189,7 +184,12 @@ def verify_apt_package_catalog(packages, compressed, pool, version):
         entries.append(fields)
     if len(entries) != 1:
         raise ValueError("APT package catalog must contain one exact RepoTicker package")
-    record = entries[0]
+    return entries[0]
+
+
+def verify_apt_package_catalog(packages, compressed, pool, version):
+    """Bind the signed single-package index to the exact approved DEB."""
+    record = parse_apt_catalog(packages.read_bytes())
     expected = {
         "Package": "repoticker",
         "Version": version,
@@ -351,6 +351,152 @@ def object_etag(head):
     return etag
 
 
+
+METADATA_LIMIT = 1024 * 1024
+
+
+def read_snapshot(client, key):
+    """Read bounded metadata pinned to an exact observed object ETag."""
+    head = object_head(client, key)
+    if head is None:
+        return None, None
+    etag = object_etag(head)
+    obj = client.get_object(Bucket=BUCKET, Key=PREFIX + key, IfMatch=etag)
+    body = obj["Body"]
+    data = bytearray()
+    try:
+        for chunk in body.iter_chunks(chunk_size=65536):
+            if chunk:
+                data.extend(chunk)
+                if len(data) > METADATA_LIMIT:
+                    raise ValueError("Remote release metadata exceeds limit")
+    finally:
+        if hasattr(body, "close"):
+            body.close()
+    if not data or hashlib.sha256(data).hexdigest() != head.get("Metadata", {}).get("sha256"):
+        raise ValueError("Remote release metadata checksum mismatch")
+    if object_etag(object_head(client, key)) != etag:
+        raise ValueError("Concurrent release metadata change")
+    return head, bytes(data)
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate remote release metadata key")
+        result[key] = value
+    return result
+
+
+def version_key(version):
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
+        raise ValueError("Invalid remote release version")
+    return tuple(map(int, version.split(".")))
+
+
+def check_latest(data, candidate):
+    if data is None:
+        return False
+    current = json.loads(data.decode("utf8"), object_pairs_hook=unique_object)
+    if not isinstance(current, dict) or set(current) != set(candidate):
+        raise ValueError("Invalid existing updater manifest")
+    version = current.get("version")
+    order = version_key(version)
+    if (type(current.get("schema")) is not int or current["schema"] != 1
+            or current.get("product") != "RepoTicker" or current.get("tag") != "v" + version
+            or not isinstance(current.get("commit"), str) or not COMMIT.fullmatch(current["commit"])):
+        raise ValueError("Invalid existing updater manifest identity")
+    files = current.get("files")
+    if not isinstance(files, dict) or set(files) != {"linux", "windows"}:
+        raise ValueError("Invalid existing updater manifest files")
+    paths = {
+        "linux": {"deb": f"linux/repoticker_{version}_amd64.deb",
+                  "appimage": f"linux/RepoTicker-{version}-linux-x64.AppImage"},
+        "windows": {"installer": f"windows/RepoTicker-Setup-{version}-win-x64.exe"},
+    }
+    for platform, expected in paths.items():
+        group = files[platform]
+        if not isinstance(group, dict) or set(group) != set(expected):
+            raise ValueError("Invalid existing updater manifest files")
+        for name, relative in expected.items():
+            item = group[name]
+            if (not isinstance(item, dict) or set(item) != {"url", "sha256", "size"}
+                    or item["url"] != BASE + relative
+                    or not isinstance(item["sha256"], str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
+                    or type(item["size"]) is not int or not 0 < item["size"] <= 350 * 1024 * 1024):
+                raise ValueError("Invalid existing updater manifest file identity")
+    wanted = version_key(candidate["version"])
+    if order > wanted:
+        raise ValueError("Refusing to roll back a newer updater version")
+    if order == wanted:
+        if current != candidate:
+            raise ValueError("Existing updater version has different source or package bytes")
+        return True
+    return False
+
+
+def check_catalog(data, compressed, version, candidate_deb):
+    if compressed:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            data = stream.read(METADATA_LIMIT + 1)
+        if len(data) > METADATA_LIMIT:
+            raise ValueError("Remote APT catalog exceeds limit")
+    record = parse_apt_catalog(data)
+    current = record.get("Version")
+    order = version_key(current)
+    if (record.get("Package") != "repoticker" or record.get("Architecture") != "amd64"
+            or record.get("Filename") != f"./repoticker_{current}_amd64.deb"
+            or not re.fullmatch(r"[1-9][0-9]*", record.get("Size", ""))
+            or not re.fullmatch(r"[a-f0-9]{64}", record.get("SHA256", ""))):
+        raise ValueError("Invalid remote APT package identity")
+    wanted = version_key(version)
+    if order > wanted:
+        raise ValueError("Refusing to roll back a newer APT version")
+    if order == wanted and (record["SHA256"] != digest(candidate_deb)
+                            or record["Size"] != str(candidate_deb.stat().st_size)):
+        raise ValueError("Existing APT version has different package bytes")
+    return order == wanted
+
+
+def reconcile_apt(client, mutable, immutable, version, committed, folder):
+    """Freeze remote APT identities; reuse an already verified signed snapshot."""
+    snapshots = {key: read_snapshot(client, key) for key in mutable}
+    deb = immutable[f"linux/repoticker_{version}_amd64.deb"]
+    for key in ("linux/Packages", "linux/Packages.gz"):
+        _, data = snapshots[key]
+        if data is None:
+            if committed:
+                raise ValueError("Committed distribution has missing APT metadata")
+            continue
+        same_version = check_catalog(data, key.endswith(".gz"), version, deb)
+        if same_version and data != mutable[key].read_bytes():
+            raise ValueError("Existing APT version has different index bytes")
+        if committed and not same_version:
+            raise ValueError("Committed distribution has inconsistent APT version")
+    key = "linux/InRelease"
+    _, signed = snapshots[key]
+    reuse = False
+    if signed is not None:
+        local = folder / "InRelease"
+        local.write_bytes(signed)
+        subprocess.run(["gpgv", "--keyring",
+                        str(immutable["linux/repoticker-archive-keyring.gpg"]), str(local)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            verify_signed_apt_indexes(local, mutable["linux/Packages"].parent)
+        except ValueError as error:
+            if str(error) != "Signed APT index SHA256 or size does not match the file":
+                raise
+        else:
+            mutable[key] = local
+            reuse = True
+    if committed and not reuse:
+        raise ValueError("Committed distribution has inconsistent signed APT metadata")
+    return {key: head for key, (head, _) in snapshots.items()}
+
+
 def upload(client, key, file, immutable, expected_latest=_NO_SNAPSHOT):
     """Single-part, per-object conditional write with mandatory private readback."""
     object_key = PREFIX + key
@@ -361,7 +507,8 @@ def upload(client, key, file, immutable, expected_latest=_NO_SNAPSHOT):
         # Never promote a release based on an ETag observed AFTER
         # the mutable APT index publication has already begun.
         if object_etag(existing) != object_etag(expected_latest):
-            raise ValueError("Concurrent latest pointer changed during publication")
+            raise ValueError("Concurrent latest pointer changed during publication" if key == "latest.json"
+                             else "Concurrent release object changed during publication")
         if existing is not None and existing.get("Metadata", {}).get("sha256") == sha:
             # Same version/SHA recovery: do not rewrite an already committed
             # pointer merely because the public CDN verification previously failed.
@@ -422,47 +569,59 @@ def publish(release, apt, version, commit, run_id, output, account, access_key, 
         aws_secret_access_key=secret,
         config=Config(signature_version="s3v4", retries={"total_max_attempts":1,"mode":"standard"})
     )
-    # Pin the pointer before any APT mutation; a later HEAD is not
-    # permission to silently adopt a different release's new ETag.
-    original_latest = object_head(client, "latest.json")
-    if original_latest is not None:
-        object_etag(original_latest)
-    verified = {}
-    for key, file in sorted(immutable.items()):
-        upload(client, key, file, True)
-        verified[key] = public_readback(file, key)
-    # Two mutable index representations first; signed InRelease commits
-    # APT afterwards. Without by-hash a concurrent client may see a
-    # transient signed-index mismatch and must retry, never bypass GPG.
-    for key, file in sorted(mutable.items()):
-        if key == "linux/InRelease":
-            continue
-        upload(client, key, file, False)
-        verified[key] = public_readback(file, key)
-    inrelease = "linux/InRelease"
-    upload(client, inrelease, mutable[inrelease], False)
-    verified[inrelease] = public_readback(mutable[inrelease], inrelease)
-
-    # latest.json is the FINAL commit point. No duplicate "latest" binary
-    # aliases: the site reads this pointer and links immutable binaries.
+    # Reconcile the current public version and any partial APT publication before
+    # the first write. The protected publisher is the sole authorized writer.
+    original_latest, original_data = read_snapshot(client, "latest.json")
     manifest = latest_manifest(immutable, version, commit)
-    if latest_path.exists() or latest_path.is_symlink():
-        raise ValueError("Refusing to overwrite an existing latest manifest")
-    latest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    upload(client, "latest.json", latest_path, False,
-           expected_latest=original_latest)
-    latest_verified = public_readback(latest_path, "latest.json")
-    receipt = {
-        "schema": 1, "product": "RepoTicker", "base_url": BASE,
-        "version": version, "commit": commit, "latest": latest_verified,
-        "artifacts": [
-            {"name": name, "run_id": int(run_id),
-             "files": [verified[key] for key in sorted(files)]}
-            for name, files in platforms.items()
-        ],
-    }
-    output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-    print("RepoTicker flat R2 publication, APT and latest manifest readback completed")
+    committed = check_latest(original_data, manifest)
+    with tempfile.TemporaryDirectory(prefix="repoticker-apt-reconcile-") as temp:
+        apt_heads = reconcile_apt(client, mutable, immutable, version, committed, Path(temp))
+        immutable_heads = {}
+        for key, file in immutable.items():
+            head = object_head(client, key)
+            if committed and head is None:
+                raise ValueError("Committed distribution has missing or conflicting immutable file")
+            if head is not None:
+                object_etag(head)
+                if head.get("Metadata", {}).get("sha256") != digest(file):
+                    raise ValueError("Refusing to overwrite immutable RepoTicker R2 object")
+            immutable_heads[key] = head
+
+        verified = {}
+        for key, file in sorted(immutable.items()):
+            upload(client, key, file, True, expected_latest=immutable_heads[key])
+            verified[key] = public_readback(file, key)
+        if object_etag(object_head(client, "latest.json")) != object_etag(original_latest):
+            raise ValueError("Concurrent latest pointer changed during publication")
+        # Flat APT remains separate conditional writes: indexes first, signature last.
+        for key, file in sorted(mutable.items()):
+            if key == "linux/InRelease":
+                continue
+            upload(client, key, file, False, expected_latest=apt_heads[key])
+            verified[key] = public_readback(file, key)
+        inrelease = "linux/InRelease"
+        upload(client, inrelease, mutable[inrelease], False,
+               expected_latest=apt_heads[inrelease])
+        verified[inrelease] = public_readback(mutable[inrelease], inrelease)
+
+        if latest_path.exists() or latest_path.is_symlink():
+            raise ValueError("Refusing to overwrite an existing latest manifest")
+        latest_path.write_bytes(original_data if committed else
+                                (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+        upload(client, "latest.json", latest_path, False,
+               expected_latest=original_latest)
+        latest_verified = public_readback(latest_path, "latest.json")
+        receipt = {
+            "schema": 1, "product": "RepoTicker", "base_url": BASE,
+            "version": version, "commit": commit, "latest": latest_verified,
+            "artifacts": [
+                {"name": name, "run_id": int(run_id),
+                 "files": [verified[key] for key in sorted(files)]}
+                for name, files in platforms.items()
+            ],
+        }
+        output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        print("RepoTicker flat R2 publication, APT and latest manifest readback completed")
 
 
 def main():

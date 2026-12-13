@@ -13,6 +13,9 @@ on:
       - 'apps/desktop/src-tauri/tauri.conf.json'
       - 'scripts/release_version.py'
       - 'scripts/release_assets.py'
+      - 'scripts/install_tauri_cli.py'
+      - 'scripts/tauri-cli-lock.patch'
+      - 'tests/test_release_build_toolchain.py'
       - 'tests/test_release_candidate_contract.py'
       # Every native source change must exercise the Windows-native gate.
       # Match application WebViews and resources as well as the shell.
@@ -41,7 +44,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # reviewed stable action
+        with:
+          toolchain: 1.100.1
       - name: Install platform dependencies
         run: |
           sudo apt-get update
@@ -49,7 +54,7 @@ jobs:
       - name: Verify locked sources and install Tauri CLI
         run: |
           cargo metadata --locked --no-deps --format-version 1 > /dev/null
-          cargo install tauri-cli --version '^2' --locked
+          python3 scripts/install_tauri_cli.py
       - name: Build acceptance bundles (never publish)
         working-directory: apps/desktop/src-tauri
         env:
@@ -82,12 +87,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # reviewed stable action
+        with:
+          toolchain: 1.100.1
       - name: Verify locked sources and install Tauri CLI
         shell: pwsh
         run: |
           cargo metadata --locked --no-deps --format-version 1 > $null
-          cargo install tauri-cli --version '^2' --locked
+          python scripts/install_tauri_cli.py
       - name: Validate headless Git process startup on Windows
         shell: pwsh
         run: cargo test --locked -p repoticker-core windows_git_process_tests

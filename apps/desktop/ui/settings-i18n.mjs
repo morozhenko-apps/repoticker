@@ -64,6 +64,7 @@ const russian = Object.freeze({
   "Forget relay secret": "Удалить секрет ретранслятора",
   "Relay secret stored": "Секрет ретранслятора сохранён",
   "Relay secret not configured": "Секрет ретранслятора не задан",
+  "Relay secret must be 32-256 base64url characters.": "Секрет ретранслятора должен содержать 32–256 символов: A–Z, a–z, 0–9, дефис или подчёркивание.",
   "Relay secret unavailable": "Секрет ретранслятора недоступен",
   "Relay secret updated.": "Секрет ретранслятора обновлён.",
   "Relay credential removed.": "Секрет ретранслятора удалён.",

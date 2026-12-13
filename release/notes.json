@@ -1,0 +1,4 @@
+{
+  "version": "1.1.1",
+  "notes": "Repository status updates now appear as each Git operation finishes. Fetch and Safe Sync have clearer progress, refresh and failure feedback. GitHub monitoring retains verified status during temporary outages, handles API limits and inaccessible repositories more reliably, and restores saved Hybrid settings when account discovery is unavailable. Includes security, localization and stability fixes."
+}

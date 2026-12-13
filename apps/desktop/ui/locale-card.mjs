@@ -3,6 +3,9 @@
  */
 export const CARD_TERMS = Object.freeze({
   "es": {
+    "excludeRepo": "Excluir de la lista",
+    "remoteUnavailable": "Repositorio remoto no disponible",
+    "fetchRequired": "Se requiere Fetch antes de sincronizar",
     "repositoryActions": "Acciones del repositorio",
     "githubMetrics": "GitHub Actions y ejecutores",
     "stopping": "Deteniendo...",
@@ -31,6 +34,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "total"
   },
   "pt": {
+    "excludeRepo": "Excluir da lista",
+    "remoteUnavailable": "Repositório remoto indisponível",
+    "fetchRequired": "É necessário fazer Fetch antes de sincronizar",
     "repositoryActions": "Ações do repositório",
     "githubMetrics": "GitHub Actions e executores",
     "stopping": "A parar...",
@@ -59,6 +65,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "total"
   },
   "de": {
+    "excludeRepo": "Aus Liste ausschließen",
+    "remoteUnavailable": "Remote-Repository nicht verfügbar",
+    "fetchRequired": "Vor der Synchronisierung ist Fetch erforderlich",
     "repositoryActions": "Repository-Aktionen",
     "githubMetrics": "GitHub Actions und Runner",
     "stopping": "Wird angehalten...",
@@ -87,6 +96,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "gesamt"
   },
   "fr": {
+    "excludeRepo": "Exclure de la liste",
+    "remoteUnavailable": "Dépôt distant indisponible",
+    "fetchRequired": "Fetch requis avant la synchronisation",
     "repositoryActions": "Actions du dépôt",
     "githubMetrics": "GitHub Actions et exécuteurs",
     "stopping": "Arrêt en cours...",
@@ -115,6 +127,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "total"
   },
   "it": {
+    "excludeRepo": "Escludi dall'elenco",
+    "remoteUnavailable": "Repository remoto non disponibile",
+    "fetchRequired": "Fetch richiesto prima della sincronizzazione",
     "repositoryActions": "Azioni del repository",
     "githubMetrics": "GitHub Actions e runner",
     "stopping": "Arresto in corso...",
@@ -143,6 +158,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "totale"
   },
   "pl": {
+    "excludeRepo": "Wyklucz z listy",
+    "remoteUnavailable": "Zdalne repozytorium niedostępne",
+    "fetchRequired": "Przed synchronizacją wymagany jest Fetch",
     "repositoryActions": "Akcje repozytorium",
     "githubMetrics": "GitHub Actions i runnery",
     "stopping": "Zatrzymywanie...",
@@ -171,6 +189,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "łącznie"
   },
   "hi": {
+    "excludeRepo": "सूची से हटाएँ",
+    "remoteUnavailable": "रिमोट रिपॉज़िटरी उपलब्ध नहीं है",
+    "fetchRequired": "सिंक से पहले सफल Fetch आवश्यक है",
     "repositoryActions": "रिपॉज़िटरी क्रियाएँ",
     "githubMetrics": "GitHub Actions और रनर",
     "stopping": "रोका जा रहा है...",
@@ -199,6 +220,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "कुल"
   },
   "zh-Hant": {
+    "excludeRepo": "從清單排除",
+    "remoteUnavailable": "遠端儲存庫無法存取",
+    "fetchRequired": "同步前需成功執行 Fetch",
     "repositoryActions": "儲存庫操作",
     "githubMetrics": "GitHub Actions 與執行器",
     "stopping": "正在停止...",
@@ -227,6 +251,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "總數"
   },
   "ja": {
+    "excludeRepo": "一覧から除外",
+    "remoteUnavailable": "リモートリポジトリにアクセスできません",
+    "fetchRequired": "同期前に Fetch が必要です",
     "repositoryActions": "リポジトリの操作",
     "githubMetrics": "GitHub Actions とランナー",
     "stopping": "停止中...",
@@ -255,6 +282,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "合計"
   },
   "nl": {
+    "excludeRepo": "Uitsluiten van lijst",
+    "remoteUnavailable": "Externe repository niet beschikbaar",
+    "fetchRequired": "Fetch vereist vóór synchronisatie",
     "repositoryActions": "Repositoryacties",
     "githubMetrics": "GitHub Actions en runners",
     "stopping": "Stoppen...",
@@ -283,6 +313,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "totaal"
   },
   "sv": {
+    "excludeRepo": "Uteslut från listan",
+    "remoteUnavailable": "Fjärrförrådet är inte tillgängligt",
+    "fetchRequired": "Fetch krävs före synkronisering",
     "repositoryActions": "Kodförrådsåtgärder",
     "githubMetrics": "GitHub Actions och runner",
     "stopping": "Stoppar...",
@@ -311,6 +344,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "totalt"
   },
   "tr": {
+    "excludeRepo": "Listeden hariç tut",
+    "remoteUnavailable": "Uzak depo kullanılamıyor",
+    "fetchRequired": "Eşitlemeden önce Fetch gerekli",
     "repositoryActions": "Depo işlemleri",
     "githubMetrics": "GitHub Actions ve çalıştırıcılar",
     "stopping": "Durduruluyor...",
@@ -339,6 +375,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "toplam"
   },
   "ko": {
+    "excludeRepo": "목록에서 제외",
+    "remoteUnavailable": "원격 저장소에 접근할 수 없음",
+    "fetchRequired": "동기화 전에 Fetch 필요",
     "repositoryActions": "저장소 작업",
     "githubMetrics": "GitHub Actions 및 러너",
     "stopping": "중지 중...",
@@ -367,6 +406,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "전체"
   },
   "bn": {
+    "excludeRepo": "তালিকা থেকে বাদ দিন",
+    "remoteUnavailable": "রিমোট রিপোজিটরি অনুপলব্ধ",
+    "fetchRequired": "সিঙ্ক করার আগে Fetch প্রয়োজন",
     "repositoryActions": "রিপোজিটরি কাজ",
     "githubMetrics": "GitHub Actions ও রানার",
     "stopping": "থামানো হচ্ছে...",
@@ -395,6 +437,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "মোট"
   },
   "th": {
+    "excludeRepo": "ไม่รวมในรายการ",
+    "remoteUnavailable": "ไม่สามารถเข้าถึงคลังโค้ดระยะไกล",
+    "fetchRequired": "ต้อง Fetch ก่อนซิงค์",
     "repositoryActions": "การทำงานกับคลังโค้ด",
     "githubMetrics": "GitHub Actions และรันเนอร์",
     "stopping": "กำลังหยุด...",
@@ -423,6 +468,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "ทั้งหมด"
   },
   "id": {
+    "excludeRepo": "Kecualikan dari daftar",
+    "remoteUnavailable": "Repositori jarak jauh tidak tersedia",
+    "fetchRequired": "Fetch diperlukan sebelum sinkronisasi",
     "repositoryActions": "Tindakan repositori",
     "githubMetrics": "GitHub Actions dan runner",
     "stopping": "Menghentikan...",
@@ -451,6 +499,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "total"
   },
   "fil": {
+    "excludeRepo": "Ibukod sa listahan",
+    "remoteUnavailable": "Hindi available ang remote repository",
+    "fetchRequired": "Kailangan ang Fetch bago mag-sync",
     "repositoryActions": "Mga aksyon sa repository",
     "githubMetrics": "GitHub Actions at mga runner",
     "stopping": "Humihinto...",
@@ -479,6 +530,9 @@ export const CARD_TERMS = Object.freeze({
     "total": "kabuuan"
   },
   "ar": {
+    "excludeRepo": "استبعاد من القائمة",
+    "remoteUnavailable": "المستودع البعيد غير متاح",
+    "fetchRequired": "يلزم إجراء Fetch قبل المزامنة",
     "repositoryActions": "إجراءات المستودع",
     "githubMetrics": "GitHub Actions والمشغّلات",
     "stopping": "جارٍ الإيقاف...",

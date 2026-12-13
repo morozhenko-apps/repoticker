@@ -117,12 +117,19 @@ test("Mode B account collection: missing selected repository never becomes an em
   const result = await collectForAccount({
     get, selected: "team",
     selectedRepositories: ["team/a", "team/private"],
-    collect: async () => { called++; }
+    collect: async ({ repositories }) => {
+      called++;
+      assert.deepEqual(repositories, ["team/a"]);
+      return { counts: { busy: 1, running: 0, queued: 0 },
+        coverage: { runners: true, jobs: true }, errors: [] };
+    }
   });
-  assert.equal(result.state, null);
+  assert.equal(result.state.counts.busy, 1);
+  assert.equal(result.state.counts.running, null);
+  assert.equal(result.state.coverage.jobs, false);
   assert.equal(result.repositoryCount, 2);
   assert.equal(result.reason, "Some selected GitHub repositories are unavailable.");
-  assert.equal(called, 0);
+  assert.equal(called, 1);
 });
 
 test("Mode B account collection: incomplete installation pages never authorize a selection", async () => {

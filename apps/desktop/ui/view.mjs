@@ -38,7 +38,7 @@ export function pullReadyCommitCount(repositories = []) {
 // increase the eligible count. Behind and ahead commits are counted equally.
 export function syncReadyCommitCount(repositories = []) {
   return repositories.reduce((count, repo) => {
-    if (!repo.upstream || repo.dirty) return count;
+    if (!repo.upstream || repo.dirty || repo.fetch_required === true) return count;
     if (repo.ahead === 0 && /^behind [1-9]\d*$/.test(repo.sync_state || "") &&
         Number.isSafeInteger(repo.behind) && repo.behind > 0) {
       return count + repo.behind;

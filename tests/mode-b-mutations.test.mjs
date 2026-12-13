@@ -12,7 +12,11 @@ async function mustKill(file, originalText, mutantText, verify) {
     "mutation anchor must match one exact production branch: " + file);
   const normal = await import(url.href);
   await verify(normal);
-  const mutated = source.replace(originalText, mutantText);
+  const mutated = source.replace(originalText, mutantText)
+    // A data: module has no directory; preserve the real dependencies of
+    // the mutated subject by resolving its relative imports to file URLs.
+    .replace(/(from\s+["'])(\.\/[^"']+)(["'])/g,
+      (_, prefix, specifier, suffix) => prefix + new URL(specifier, url).href + suffix);
   const mutantURL = "data:text/javascript;base64," +
     Buffer.from(mutated, "utf8").toString("base64");
   // Import separately from verify: a syntax/import error is NOT a killed

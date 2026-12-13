@@ -33,7 +33,20 @@ test("Deployment guide separates runtime bindings from build variables", () => {
 });
 
 test("GitHub relay CI compiles the Worker without publishing or uploading secrets", () => {
-  assert.match(pipeline, /wrangler@4\.158\.0 deploy --dry-run/);
+  const manifest = JSON.parse(read("../apps/relay-cloudflare/package.json"));
+  const lock = JSON.parse(read("../apps/relay-cloudflare/package-lock.json"));
+  const version = manifest.devDependencies.wrangler;
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(lock.packages[""].devDependencies.wrangler, version);
+  assert.equal(lock.packages["node_modules/wrangler"].version, version);
+  const install = pipeline.indexOf("npm ci --include=dev");
+  const dryRun = pipeline.indexOf("./node_modules/.bin/wrangler deploy --dry-run");
+  assert.ok(install >= 0 && dryRun > install, "locked install must precede dry run");
+  assert.doesNotMatch(pipeline, /\bnpx\b/);
+  const deployCommands = pipeline.split("\n").filter(line => /\bwrangler\s+deploy\b/.test(line));
+  assert.equal(deployCommands.length, 1);
+  assert.match(deployCommands[0], /^\s*\.\/node_modules\/\.bin\/wrangler deploy --dry-run(?:\s|$)/);
+  assert.doesNotMatch(pipeline, /actions\/upload-artifact|(?:\$\{\{\s*secrets\.)/);
   assert.match(pipeline, /persist-credentials: false/);
   assert.doesNotMatch(pipeline, /CLOUDFLARE_API_TOKEN|wrangler secret put/);
 });

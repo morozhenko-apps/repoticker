@@ -2,6 +2,7 @@ import base64
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import winget_submit as module
@@ -58,6 +59,79 @@ class SubmissionTests(unittest.TestCase):
     def test_unrelated_file_rejected(self):
         with self.assertRaises(module.Rejected):
             module.verify_changes([{"filename": "README.md", "status": "added"}], self.expected)
+
+    def test_new_submission_and_lost_acknowledgement_are_reconciled(self):
+        upstream = "b" * 40
+        mirror = "c" * 40
+        tree = "d" * 40
+        blob = "e" * 40
+        self.state["baseline_fingerprint"] = "f" * 64
+        self.pr["head"]["sha"] = self.sha
+        state = {"mirror": mirror, "branch": False, "pr": False}
+
+        def read(path, **kwargs):
+            if path == "user" or path == f"repos/{self.fork}":
+                return self.read(path, **kwargs)
+            if "/pulls?" in path:
+                return [self.pr] if state["pr"] else []
+            if path.startswith("search/issues?"):
+                return {"incomplete_results": False, "total_count": 0}
+            if path == f"repos/{module.UPSTREAM}/git/ref/heads/master":
+                return {"object": {"sha": upstream}}
+            if path == f"repos/{self.fork}/git/ref/heads/master":
+                return {"object": {"sha": state["mirror"]}}
+            if path == f"repos/{self.fork}/git/ref/heads/{self.branch}":
+                return {"object": {"sha": self.sha}} if state["branch"] else None
+            if path.startswith(f"repos/{module.UPSTREAM}/contents/"):
+                return None
+            if path == f"repos/{module.UPSTREAM}/compare/{mirror}...{upstream}":
+                return {"status": "ahead"}
+            if path == f"repos/{module.UPSTREAM}/git/commits/{upstream}":
+                return {"tree": {"sha": tree}}
+            if path == f"repos/{self.fork}/git/commits/{self.sha}":
+                return {"sha": self.sha, "parents": [{"sha": upstream}]}
+            if path == f"repos/{module.UPSTREAM}/compare/{upstream}...{upstream}":
+                return {"status": "identical"}
+            if path == f"repos/{self.fork}/compare/{upstream}...{self.sha}":
+                return {"total_commits": 1, "files": [
+                    {"filename": name, "status": "added"} for name in self.expected]}
+            return self.read(path, **kwargs)
+
+        def write(path, data, *, method="POST"):
+            self.writes.append((path, data, method))
+            if path.endswith("/git/refs/heads/master"):
+                self.assertEqual(method, "PATCH")
+                self.assertEqual(data, {"sha": upstream, "force": False})
+                state["mirror"] = upstream
+                return {}
+            if path.endswith("/git/blobs"):
+                self.assertEqual(base64.b64decode(data["content"]), b"test\n")
+                return {"sha": blob}
+            if path.endswith("/git/trees"):
+                self.assertEqual(data["base_tree"], tree)
+                self.assertEqual(data["tree"], [
+                    {"path": next(iter(self.expected)), "mode": "100644", "type": "blob", "sha": blob}])
+                return {"sha": tree}
+            if path.endswith("/git/commits"):
+                self.assertEqual(data["parents"], [upstream])
+                return {"sha": self.sha}
+            if path.endswith("/git/refs"):
+                self.assertEqual(data, {"ref": f"refs/heads/{self.branch}", "sha": self.sha})
+                state["branch"] = True
+                raise module.Rejected("github-write-unconfirmed")
+            if path == f"repos/{module.UPSTREAM}/pulls":
+                self.assertEqual(data["head"], f"{self.owner}:{self.branch}")
+                state["pr"] = True
+                raise module.Rejected("github-write-unconfirmed")
+            raise AssertionError(path)
+
+        with patch.object(module, "catalog_baseline", return_value="ready") as baseline:
+            self.assertEqual(module.submit(self.owner, self.state, self.expected, read, write), 123)
+            self.assertEqual(baseline.call_args.kwargs["head"], upstream)
+            count = len(self.writes)
+            self.assertEqual(module.submit(self.owner, self.state, self.expected, read, write), 123)
+            self.assertEqual(len(self.writes), count)
+        self.assertEqual(sum(path == f"repos/{module.UPSTREAM}/pulls" for path, _, _ in self.writes), 1)
 
     def test_branch_is_deterministic(self):
         self.assertEqual(module.branch_name(self.state["package"], self.state["version"]), self.branch)

@@ -37,6 +37,7 @@ jobs:
       installer_type: nullsoft
       scope: user
       notes_style: github
+      submission_owner: rudExtremo
       submit: ${{ github.ref == 'refs/heads/main' && vars.WINGET_AUTO_SUBMIT == 'true' && (github.event_name == 'workflow_run' || inputs.submit) }}
     secrets:
       submission_token: ${{ secrets.WINGET_SUBMIT_TOKEN }}

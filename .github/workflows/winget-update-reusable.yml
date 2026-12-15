@@ -29,6 +29,10 @@ on:
       submit:
         type: boolean
         default: false
+      submission_owner:
+        type: string
+        required: false
+        default: ''
     secrets:
       submission_token:
         required: false
@@ -74,7 +78,9 @@ jobs:
         with:
           repository: morozhenko-apps/repoticker
           ref: ${{ inputs.implementation_ref }}
-          sparse-checkout: scripts/winget_admission.py
+          sparse-checkout: |
+            scripts/winget_admission.py
+            scripts/winget_submit.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Admit exact successful release and upstream baseline
@@ -215,7 +221,9 @@ jobs:
         with:
           repository: morozhenko-apps/repoticker
           ref: ${{ inputs.implementation_ref }}
-          sparse-checkout: scripts/winget_admission.py
+          sparse-checkout: |
+            scripts/winget_admission.py
+            scripts/winget_submit.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
@@ -242,23 +250,15 @@ jobs:
           if ($outputs -notcontains "state_fingerprint=$env:EXPECTED_STATE") { throw 'Release or catalog baseline changed' }
           python scripts/winget_admission.py check --root $root --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE --candidate "$env:RUNNER_TEMP/winget-candidate" --expected-fingerprint $env:FINGERPRINT
           if ($LASTEXITCODE -ne 0) { throw 'Candidate re-verification failed' }
-      - name: Prepare reviewed submission tool
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tool = Join-Path $env:RUNNER_TEMP wingetcreate.exe
-          Invoke-WebRequest -Uri $env:WINGETCREATE_URL -OutFile $tool
-          if ((Get-FileHash $tool -Algorithm SHA256).Hash -cne $env:WINGETCREATE_SHA256) { throw 'Manifest creator integrity failure' }
-      - name: Submit validated directory
+      - name: Submit exact validated manifests using a deterministic branch
         shell: pwsh
         env:
-          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.submission_token }}
-          VERSION: ${{ needs.candidate.outputs.version }}
+          GH_TOKEN: ${{ secrets.submission_token }}
+          SUBMISSION_OWNER: ${{ inputs.submission_owner }}
+          FINGERPRINT: ${{ needs.candidate.outputs.fingerprint }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) { throw 'Submission token not configured' }
-          $tool = Join-Path $env:RUNNER_TEMP wingetcreate.exe
-          & $tool submit "$env:RUNNER_TEMP/winget-candidate" --prtitle "New version: $env:PACKAGE_ID version $env:VERSION" --no-open
+          python scripts/winget_submit.py --owner $env:SUBMISSION_OWNER --root "$env:RUNNER_TEMP/winget-state" --candidate "$env:RUNNER_TEMP/winget-candidate" --fingerprint $env:FINGERPRINT --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
           if ($LASTEXITCODE -ne 0) { throw 'Submission unconfirmed; reconcile upstream before retry' }
 
   cleanup:

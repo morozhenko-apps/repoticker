@@ -282,7 +282,8 @@ def main():
         print("WinGet admission: " + result)
         if result == "ready":
             (args.root / "state.json").write_text(json.dumps(state), encoding="utf-8")
-            emit({"ready": "true", **{k: v for k, v in state.items() if v is not None}})
+            emit({"ready": "true", "state_fingerprint": hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest(),
+                  **{k: v for k, v in state.items() if v is not None}})
         else:
             emit({"ready": "false"})
     else:

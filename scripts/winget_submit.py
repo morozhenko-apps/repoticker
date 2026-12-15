@@ -8,17 +8,18 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlencode
 
 from winget_admission import (
     COMMIT, PACKAGE, UPSTREAM, Rejected, api, catalog_path,
-    compare_candidate, decode_json, pending_pr, require, version_key,
+    catalog_baseline, compare_candidate, decode_json, directory_fingerprint, emit, pending_pr, require, version_key,
 )
 
 
-def post(endpoint, payload):
+def post(endpoint, payload, *, method="POST"):
     result = subprocess.run(
-        ["gh", "api", "--method", "POST", endpoint, "--input", "-"],
+        ["gh", "api", "--method", method, endpoint, "--input", "-"],
         input=json.dumps(payload).encode(), capture_output=True, timeout=120, check=False,
     )
     if result.returncode:
@@ -87,7 +88,7 @@ def verify_branch(fork, sha, upstream, expected, read=api):
     verify_bytes(fork, sha, expected, read)
 
 
-def submit(owner, state, expected, read=api, write=post):
+def submit(owner, state, expected, read=api, write=post, *, installer_type="nullsoft", scope="user"):
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", owner), "submission-owner")
     require(read("user").get("login", "").lower() == owner.lower(), "submission-token-owner")
     fork = f"{owner}/winget-pkgs"
@@ -105,11 +106,13 @@ def submit(owner, state, expected, read=api, write=post):
     target = f"{catalog_path(state['package'])}/{state['version']}"
     require(read(f"repos/{UPSTREAM}/contents/{target}?ref={upstream}", missing=True) is None,
             "submission-version-already-accepted")
-    # Refuse a stale tested baseline if the catalog changed after re-admission.
-    versions = read(f"repos/{UPSTREAM}/contents/{catalog_path(state['package'])}?ref={upstream}")
-    require(isinstance(versions, list) and 0 < len(versions) < 1000
-            and all(row.get("type") == "dir" for row in versions), "submission-catalog-layout")
-    require(max((row["name"] for row in versions), key=version_key) == state["previous"], "submission-baseline-changed")
+    # Recheck the accepted baseline bytes against the exact upstream tree.
+    with tempfile.TemporaryDirectory() as temp:
+        fresh = dict(state)
+        result = catalog_baseline(fresh, Path(temp) / "baseline", installer_type, scope, read, head=upstream)
+        require(result == "ready" and fresh["previous"] == state["previous"]
+                and fresh["baseline_fingerprint"] == state["baseline_fingerprint"],
+                "submission-baseline-changed")
     # Never overwrite an existing submission branch. Reconcile exact bytes first.
     endpoint = f"repos/{fork}/git/ref/heads/{branch}"
     current = read(endpoint, missing=True)
@@ -121,7 +124,9 @@ def submit(owner, state, expected, read=api, write=post):
         if mirror != upstream:
             ancestry = read(f"repos/{UPSTREAM}/compare/{mirror}...{upstream}")
             require(ancestry.get("status") == "ahead", "submission-mirror-diverged")
-            write(f"repos/{fork}/merge-upstream", {"branch": "master"})
+            # A normal ref update refuses a non-fast-forward even if the mirror
+            # changes concurrently. Do not merge or force the fork default branch.
+            write(f"repos/{fork}/git/refs/heads/master", {"sha": upstream, "force": False}, method="PATCH")
             require(read(f"repos/{fork}/git/ref/heads/master")["object"]["sha"] == upstream,
                     "submission-mirror-changed")
         base_tree = read(f"repos/{UPSTREAM}/git/commits/{upstream}")["tree"]["sha"]
@@ -166,18 +171,34 @@ def submit(owner, state, expected, read=api, write=post):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["reconcile", "submit"])
     parser.add_argument("--owner", required=True)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--fingerprint", required=True)
-    parser.add_argument("--installer-type", choices=["nullsoft", "inno"], required=True)
-    parser.add_argument("--scope", choices=["user", "machine"], required=True)
+    parser.add_argument("--package")
+    parser.add_argument("--version")
+    parser.add_argument("--installer-type", choices=["nullsoft", "inno"])
+    parser.add_argument("--scope", choices=["user", "machine"])
     args = parser.parse_args()
-    require(bool(os.environ.get("GH_TOKEN")), "submission-token-missing")
+    require(bool(os.environ.get("GH_TOKEN")), "github-token-missing")
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", args.owner), "submission-owner")
+    if args.command == "reconcile":
+        require(directory_fingerprint(args.candidate) == args.fingerprint, "submission-fingerprint")
+        branch = branch_name(args.package, args.version)
+        state = {"package": args.package, "version": args.version}
+        number = find_pr(args.owner, branch, expected_files(state, args.candidate))
+        emit({"existing": "true" if number is not None else "false"})
+        if number is not None:
+            print(f"Verified existing WinGet PR: https://github.com/{UPSTREAM}/pull/{number}")
+        return
+    require(args.root is not None and args.installer_type is not None and args.scope is not None,
+            "submission-state-required")
     state = decode_json((args.root / "state.json").read_bytes())
     require(compare_candidate(args.candidate, args.root / "baseline", state,
                               args.installer_type, args.scope) == args.fingerprint, "submission-fingerprint")
-    number = submit(args.owner, state, expected_files(state, args.candidate))
+    number = submit(args.owner, state, expected_files(state, args.candidate),
+                    installer_type=args.installer_type, scope=args.scope)
     print(f"Verified WinGet PR: https://github.com/{UPSTREAM}/pull/{number}")
 
 

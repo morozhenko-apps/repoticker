@@ -92,6 +92,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python scripts/winget_admission.py admit --root "$env:RUNNER_TEMP/winget-state" --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
           if ($LASTEXITCODE -ne 0) { throw 'Admission failed' }
+      - name: Independently verify published Windows installer before generating manifests
+        if: steps.admit.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          INSTALLER_URL: ${{ steps.admit.outputs.url }}
+          EXPECTED_SHA256: ${{ steps.admit.outputs.sha256 }}
+          EXPECTED_SIZE: ${{ steps.admit.outputs.size }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = Join-Path $env:RUNNER_TEMP verified-installer.exe
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -UserAgent 'WinGet-ReleaseVerifier/1.0' -MaximumRedirection 0 -OutFile $binary
+          $size = (Get-Item $binary).Length
+          if ($size -le 0 -or $size -gt 1GB) { throw 'Published size outside limits' }
+          if ((Get-FileHash $binary -Algorithm SHA256).Hash -cne $env:EXPECTED_SHA256) { throw 'Published bytes differ' }
+          if ($env:EXPECTED_SIZE -and $size -ne [long]$env:EXPECTED_SIZE) { throw 'Published size differs' }
+          Remove-Item -LiteralPath $binary
       - name: Generate the next version without submission
         if: steps.admit.outputs.ready == 'true'
         shell: pwsh
@@ -144,16 +160,9 @@ jobs:
         env:
           VERSION: ${{ steps.admit.outputs.version }}
           PREVIOUS: ${{ steps.admit.outputs.previous }}
-          INSTALLER_URL: ${{ steps.admit.outputs.url }}
-          EXPECTED_SHA256: ${{ steps.admit.outputs.sha256 }}
-          EXPECTED_SIZE: ${{ steps.admit.outputs.size }}
         run: |
           $ErrorActionPreference = 'Stop'
           $product = $env:PACKAGE_ID.Split('.')[1]
-          $binary = Join-Path $env:RUNNER_TEMP "$product-verified.exe"
-          Invoke-WebRequest -Uri $env:INSTALLER_URL -UserAgent 'WinGet-ReleaseVerifier/1.0' -MaximumRedirection 0 -OutFile $binary
-          if ((Get-FileHash $binary -Algorithm SHA256).Hash -cne $env:EXPECTED_SHA256) { throw 'Published bytes differ' }
-          if ($env:EXPECTED_SIZE -and (Get-Item $binary).Length -ne [long]$env:EXPECTED_SIZE) { throw 'Published size differs' }
           $roots = @(
             'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -231,7 +240,19 @@ jobs:
           artifact-ids: ${{ needs.candidate.outputs.artifact_id }}
           path: ${{ runner.temp }}/winget-candidate
           merge-multiple: true
+      - name: Reconcile an already submitted deterministic PR before retry
+        id: existing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMISSION_OWNER: ${{ inputs.submission_owner }}
+          VERSION: ${{ needs.candidate.outputs.version }}
+          FINGERPRINT: ${{ needs.candidate.outputs.fingerprint }}
+        run: |
+          python scripts/winget_submit.py reconcile --owner $env:SUBMISSION_OWNER --package $env:PACKAGE_ID --version $env:VERSION --candidate "$env:RUNNER_TEMP/winget-candidate" --fingerprint $env:FINGERPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Existing submission reconciliation failed' }
       - name: Reconcile release, catalog and exact validated candidate before submission
+        if: steps.existing.outputs.existing == 'false'
         id: reconcile
         shell: pwsh
         env:
@@ -251,6 +272,7 @@ jobs:
           python scripts/winget_admission.py check --root $root --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE --candidate "$env:RUNNER_TEMP/winget-candidate" --expected-fingerprint $env:FINGERPRINT
           if ($LASTEXITCODE -ne 0) { throw 'Candidate re-verification failed' }
       - name: Submit exact validated manifests using a deterministic branch
+        if: steps.existing.outputs.existing == 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.submission_token }}
@@ -258,7 +280,7 @@ jobs:
           FINGERPRINT: ${{ needs.candidate.outputs.fingerprint }}
         run: |
           $ErrorActionPreference = 'Stop'
-          python scripts/winget_submit.py --owner $env:SUBMISSION_OWNER --root "$env:RUNNER_TEMP/winget-state" --candidate "$env:RUNNER_TEMP/winget-candidate" --fingerprint $env:FINGERPRINT --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
+          python scripts/winget_submit.py submit --owner $env:SUBMISSION_OWNER --root "$env:RUNNER_TEMP/winget-state" --candidate "$env:RUNNER_TEMP/winget-candidate" --fingerprint $env:FINGERPRINT --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
           if ($LASTEXITCODE -ne 0) { throw 'Submission unconfirmed; reconcile upstream before retry' }
 
   cleanup:

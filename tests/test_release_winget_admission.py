@@ -98,6 +98,13 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaises(module.Rejected):
             module.decode_json(b'{"version":"1","version":"2"}')
 
+    def test_repeated_identical_product_code_and_conflicting_codes(self):
+        same = "ProductCode: '{TEST}_is1'\n  ProductCode: '{TEST}_is1'\n"
+        self.assertEqual(module.scalar(same, "ProductCode", allow_identical=True), "{TEST}_is1")
+        with self.assertRaises(module.Rejected):
+            module.scalar(same.replace("  ProductCode: '{TEST}_is1'", "  ProductCode: '{OTHER}_is1'"),
+                          "ProductCode", allow_identical=True)
+
     def test_manifest_digest_and_identity(self):
         state = self.admit()
         state["previous"] = "1.2.2"

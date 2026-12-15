@@ -165,19 +165,23 @@ def directory_fingerprint(path):
     return digest.hexdigest()
 
 
-def scalar(text, key, *, optional=False):
+def scalar(text, key, *, optional=False, allow_identical=False):
     # The official creator emits simple scalar identity fields. Reject other
     # layouts rather than guessing; WinGet also validates the full YAML schema.
     matches = re.findall(r"(?m)^[ \t]*(?:-[ \t]+)?" + re.escape(key)
                          + r":[ \t]*([^\r\n]+?)[ \t]*\r?$", text)
     if optional and not matches:
         return None
-    require(len(matches) == 1, "manifest-scalar-" + key)
-    value = matches[0].strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        value = value[1:-1]
-    require(value and "#" not in value, "manifest-scalar-" + key)
-    return value
+    require(bool(matches) and (len(matches) == 1 or allow_identical), "manifest-scalar-" + key)
+    values = []
+    for match in matches:
+        value = match.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        require(value and "#" not in value, "manifest-scalar-" + key)
+        values.append(value)
+    require(len(set(values)) == 1, "manifest-scalar-" + key)
+    return values[0]
 
 
 def check_manifests(path, state, installer_type, scope, *, baseline=False):
@@ -202,13 +206,16 @@ def check_manifests(path, state, installer_type, scope, *, baseline=False):
     require(scalar(installer, "InstallerUrl") == expected_url, "manifest-installer-url")
     digest = scalar(installer, "InstallerSha256")
     require(SHA.fullmatch(digest), "manifest-installer-sha256")
+    display_version = scalar(installer, "DisplayVersion", optional=True, allow_identical=True)
+    require(display_version is None or display_version == version, "manifest-display-version")
     if not baseline:
         require(digest.upper() == state["sha256"], "manifest-installer-digest")
     return fingerprint
 
 
-def catalog_baseline(state, output, installer_type, scope, read_api=api):
-    head = read_api(f"repos/{UPSTREAM}/git/ref/heads/master")["object"]["sha"]
+def catalog_baseline(state, output, installer_type, scope, read_api=api, *, head=None):
+    if head is None:
+        head = read_api(f"repos/{UPSTREAM}/git/ref/heads/master")["object"]["sha"]
     require(COMMIT.fullmatch(head), "catalog-revision")
     path = catalog_path(state["package"])
     entries = read_api(f"repos/{UPSTREAM}/contents/{path}?ref={head}", missing=True)
@@ -246,7 +253,7 @@ def compare_candidate(candidate, baseline, state, installer_type, scope):
     require({p.name for p in baseline.iterdir()} == {p.name for p in candidate.iterdir()}, "locale-set-changed")
     old = (baseline / (state["package"] + ".installer.yaml")).read_text(encoding="utf-8-sig")
     new = (candidate / (state["package"] + ".installer.yaml")).read_text(encoding="utf-8-sig")
-    require(scalar(old, "ProductCode", optional=True) == scalar(new, "ProductCode", optional=True), "product-code-changed")
+    require(scalar(old, "ProductCode", optional=True, allow_identical=True) == scalar(new, "ProductCode", optional=True, allow_identical=True), "product-code-changed")
     for name in (state["package"] + ".locale.en-US.yaml",):
         a = (baseline / name).read_text(encoding="utf-8-sig")
         b = (candidate / name).read_text(encoding="utf-8-sig")

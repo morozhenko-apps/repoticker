@@ -43,3 +43,24 @@ locales. Review the saved PNGs with the Marketing asset validator and preserve
 the captured release and fixture revisions. Local capture does not need
 production GitHub credentials. A populated Actions and runners capture needs
 a separately verified synthetic provider account or supported fixture seam.
+
+The capture helper requires Python with Pillow, PyAutoGUI, dbus-python and
+PyGObject, plus Git, Xvfb, Openbox, xcompmgr, X11 utilities and Tesseract. Use
+the public Linux release manifest to verify the DEB and compare the selected
+binary to the one in that package. Run one locale at a time:
+
+```bash
+bash scripts/capture_store_assets.sh \
+  --binary "$VERIFIED_LINUX_BINARY" --locale en --output "$RAW_OUTPUT" \
+  --include-repository-sync
+```
+
+The helper runs the released UI in a private X11 session, with no external
+network or credential-service activation. It generates six local workspaces
+with known divergence, tracking and working-tree states. Fetch discovers a
+second remote commit without changing the branch tip. Safe Sync then updates
+the eligible behind and ahead branches while the dirty, diverged and local
+branches retain their Git state. The original workspace is untouched.
+The optional single-repository view shows only Atlas-Web updated while the
+other eligible branch is still ahead. Use that view where the release
+renders an untranslated GitHub menu item.

@@ -30,3 +30,16 @@ intercepting pointer events. Titlebar dragging, Close and keyboard behavior
 remain unchanged.
 
 Linux DEB/AppImage and Windows NSIS are supported distribution formats. The Windows installer is unsigned. Preferences are stored locally; GitHub credentials remain in the operating system's credential service. The product is free and open source under Apache 2.0.
+
+## Reproducible Linux screenshots
+
+Use the checksum-verified released Linux executable with an isolated desktop
+session and an isolated RepoTicker configuration. Enroll only synthetic Git
+repositories whose working-tree, upstream and ahead/behind states are produced
+by real Git operations. Use local bare remotes so Fetch and Safe sync still
+exercise the native implementation. Keep the system tray and application
+rendering native. Capture English first, then the release's selectable UI
+locales. Review the saved PNGs with the Marketing asset validator and preserve
+the captured release and fixture revisions. Local capture does not need
+production GitHub credentials. A populated Actions and runners capture needs
+a separately verified synthetic provider account or supported fixture seam.

@@ -128,3 +128,28 @@ a substitute local directory. It encrypts the complete signing-key backup
 before allowing a validated signing subkey to be sent to protected
 GitHub environment secrets. Never print signing credentials, passphrases,
 private paths or secret bytes in logs.
+
+## WinGet updates
+
+WinGet is an independent distribution channel. Its reusable workflow admits
+only an exact successful release run and a matching public versioned installer.
+It checks the accepted upstream catalog baseline, generates manifests with the
+reviewed Microsoft manifest creator, verifies the published SHA-256 and runs
+native install, upgrade, uninstall and reinstall checks on an isolated Windows
+runner. A missing initial catalog entry, a current/newer catalog version or an
+open submission does not authorize another submission.
+
+The candidate stage has no submission credential. The optional submission job
+revalidates the public release, accepted manifest baseline and exact tested
+candidate. It uses a deterministic fork branch, refuses divergent mirror
+history or force updates, and reconciles ambiguous responses against exact
+upstream PR files. Only validated public manifests are transferred between jobs;
+the exact temporary artifact is removed after verified submission.
+
+The first pilot is manually dispatched after initial catalog acceptance.
+Post-release execution and submission remain disabled until separately enabled
+by the owner after pilot validation. Reuse the reviewed workflow and helper at
+the same pinned implementation revision for other eligible packages. Keep
+product-specific metadata in the owning backlog. An upstream PR is not catalog
+acceptance, and a WinGet failure does not invalidate a successfully published
+product release.

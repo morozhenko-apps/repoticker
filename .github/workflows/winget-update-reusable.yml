@@ -1,0 +1,311 @@
+name: Verified WinGet update
+on:
+  workflow_call:
+    inputs:
+      implementation_ref:
+        type: string
+        required: true
+      package:
+        type: string
+        required: true
+      release_workflow:
+        type: string
+        required: true
+      release_run_id:
+        type: string
+        required: true
+      pointer_style:
+        type: string
+        required: true
+      installer_type:
+        type: string
+        required: true
+      scope:
+        type: string
+        required: true
+      notes_style:
+        type: string
+        default: github
+      submit:
+        type: boolean
+        default: false
+      submission_owner:
+        type: string
+        required: false
+        default: ''
+    secrets:
+      submission_token:
+        required: false
+
+concurrency:
+  group: winget-update-${{ inputs.package }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PACKAGE_ID: ${{ inputs.package }}
+  RELEASE_WORKFLOW: ${{ inputs.release_workflow }}
+  RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+  POINTER_STYLE: ${{ inputs.pointer_style }}
+  INSTALLER_TYPE: ${{ inputs.installer_type }}
+  INSTALL_SCOPE: ${{ inputs.scope }}
+  NOTES_STYLE: ${{ inputs.notes_style }}
+  WINGETCREATE_URL: https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+  WINGETCREATE_SHA256: 63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413
+
+jobs:
+  candidate:
+    name: Verify published release and Windows package lifecycle
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      ready: ${{ steps.admit.outputs.ready }}
+      version: ${{ steps.admit.outputs.version }}
+      state_fingerprint: ${{ steps.admit.outputs.state_fingerprint }}
+      fingerprint: ${{ steps.candidate.outputs.fingerprint }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Check immutable implementation reference
+        shell: pwsh
+        env:
+          IMPLEMENTATION_REF: ${{ inputs.implementation_ref }}
+        run: |
+          if ($env:IMPLEMENTATION_REF -cnotmatch '^[a-f0-9]{40}$') { throw 'Implementation must be pinned' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          repository: morozhenko-apps/repoticker
+          ref: ${{ inputs.implementation_ref }}
+          sparse-checkout: |
+            scripts/winget_admission.py
+            scripts/winget_submit.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Admit exact successful release and upstream baseline
+        id: admit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/winget_admission.py admit --root "$env:RUNNER_TEMP/winget-state" --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
+          if ($LASTEXITCODE -ne 0) { throw 'Admission failed' }
+      - name: Independently verify published Windows installer before generating manifests
+        if: steps.admit.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          INSTALLER_URL: ${{ steps.admit.outputs.url }}
+          EXPECTED_SHA256: ${{ steps.admit.outputs.sha256 }}
+          EXPECTED_SIZE: ${{ steps.admit.outputs.size }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = Join-Path $env:RUNNER_TEMP verified-installer.exe
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -UserAgent 'WinGet-ReleaseVerifier/1.0' -MaximumRedirection 0 -OutFile $binary
+          $size = (Get-Item $binary).Length
+          if ($size -le 0 -or $size -gt 1GB) { throw 'Published size outside limits' }
+          if ((Get-FileHash $binary -Algorithm SHA256).Hash -cne $env:EXPECTED_SHA256) { throw 'Published bytes differ' }
+          if ($env:EXPECTED_SIZE -and $size -ne [long]$env:EXPECTED_SIZE) { throw 'Published size differs' }
+          Remove-Item -LiteralPath $binary
+      - name: Generate the next version without submission
+        if: steps.admit.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.admit.outputs.version }}
+          INSTALLER_URL: ${{ steps.admit.outputs.url }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Join-Path $env:RUNNER_TEMP wingetcreate.exe
+          Invoke-WebRequest -Uri $env:WINGETCREATE_URL -OutFile $tool
+          if ((Get-FileHash $tool -Algorithm SHA256).Hash -cne $env:WINGETCREATE_SHA256) { throw 'Manifest creator integrity failure' }
+          if ($env:NOTES_STYLE -eq 'github') {
+            $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v$env:VERSION" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $release.tag_name -cne "v$env:VERSION" -or $release.draft -or $release.prerelease) { throw 'Release notes unavailable' }
+            $notes = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/v$env:VERSION"
+            if ($release.html_url -cne $notes) { throw 'Unexpected release notes URL' }
+          } elseif ($env:NOTES_STYLE -eq 'public') {
+            $product = $env:PACKAGE_ID.Split('.')[1]
+            $notes = "https://download.morozhenko.com/dist/$product/notes/$product-$env:VERSION-en.txt"
+            $response = Invoke-WebRequest -Uri $notes -UserAgent 'WinGet-ReleaseVerifier/1.0' -MaximumRedirection 0
+            if ($response.StatusCode -ne 200) { throw 'Release notes unavailable' }
+          } else { throw 'Unsupported notes style' }
+          $generated = Join-Path $env:RUNNER_TEMP generated-manifests
+          & $tool update $env:PACKAGE_ID --urls $env:INSTALLER_URL --version $env:VERSION --display-version $env:VERSION --release-notes-url $notes --out $generated --no-open
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest generation failed' }
+          $found = @(Get-ChildItem -LiteralPath $generated -Recurse -File -Filter "$env:PACKAGE_ID.installer.yaml")
+          if ($found.Count -ne 1) { throw 'Unexpected manifest directory' }
+          $candidate = Join-Path $env:RUNNER_TEMP winget-candidate
+          New-Item -ItemType Directory -Path $candidate | Out-Null
+          Get-ChildItem -LiteralPath $found[0].Directory.FullName -File | Copy-Item -Destination $candidate
+      - name: Check exact candidate identity and native schema
+        if: steps.admit.outputs.ready == 'true'
+        id: candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/winget_admission.py check --root "$env:RUNNER_TEMP/winget-state" --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE --candidate "$env:RUNNER_TEMP/winget-candidate"
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate identity failed' }
+          winget settings --enable LocalManifestFiles
+          if ($LASTEXITCODE -ne 0) { throw 'Local manifest setting failed' }
+          foreach ($dir in @("$env:RUNNER_TEMP/winget-state/baseline", "$env:RUNNER_TEMP/winget-candidate")) {
+            winget validate --manifest $dir
+            if ($LASTEXITCODE -ne 0) { throw 'Manifest validation failed' }
+          }
+      - name: Install, upgrade, uninstall and reinstall without submission credentials
+        if: steps.admit.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.admit.outputs.version }}
+          PREVIOUS: ${{ steps.admit.outputs.previous }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $product = $env:PACKAGE_ID.Split('.')[1]
+          $roots = @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          )
+          function Get-Registration {
+            @(Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object {
+              $_.DisplayName -eq $product -or $_.DisplayName -like "$product version *"
+            })
+          }
+          function Install-Manifest($directory) {
+            winget install --manifest $directory --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
+          }
+          function Assert-Registration($version) {
+            $rows = @(Get-Registration)
+            if ($rows.Count -ne 1 -or $rows[0].DisplayName -cne $product -or $rows[0].DisplayVersion -cne $version) { throw 'Invalid installed application identity' }
+            return $rows[0]
+          }
+          if (@(Get-Registration).Count -ne 0) { throw 'Runner is not clean' }
+          Install-Manifest "$env:RUNNER_TEMP/winget-state/baseline"
+          $old = Assert-Registration $env:PREVIOUS
+          Install-Manifest "$env:RUNNER_TEMP/winget-candidate"
+          $new = Assert-Registration $env:VERSION
+          if ($old.PSChildName -cne $new.PSChildName -or $old.Publisher -cne $new.Publisher) { throw 'Installed identity changed during upgrade' }
+          winget uninstall --name $product --exact --silent --disable-interactivity
+          if ($LASTEXITCODE -ne 0 -or @(Get-Registration).Count -ne 0) { throw 'Uninstall failed' }
+          Install-Manifest "$env:RUNNER_TEMP/winget-candidate"
+          $reinstalled = Assert-Registration $env:VERSION
+          if ($new.PSChildName -cne $reinstalled.PSChildName -or $new.Publisher -cne $reinstalled.Publisher) { throw 'Reinstallation identity differs' }
+          winget uninstall --name $product --exact --silent --disable-interactivity
+          if ($LASTEXITCODE -ne 0 -or @(Get-Registration).Count -ne 0) { throw 'Final uninstall failed' }
+          Write-Host 'PASS native WinGet lifecycle'
+      - name: Verify tested manifest bytes are unchanged
+        if: steps.admit.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          FINGERPRINT: ${{ steps.candidate.outputs.fingerprint }}
+        run: |
+          python scripts/winget_admission.py check --root "$env:RUNNER_TEMP/winget-state" --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE --candidate "$env:RUNNER_TEMP/winget-candidate" --expected-fingerprint $env:FINGERPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Tested manifest bytes changed' }
+      - name: Retain only validated public manifests for handoff
+        if: steps.admit.outputs.ready == 'true'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        with:
+          name: winget-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/winget-candidate/*.yaml
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+
+  submit:
+    name: Submit only the previously validated manifests
+    needs: candidate
+    if: inputs.submit && needs.candidate.outputs.ready == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          repository: morozhenko-apps/repoticker
+          ref: ${{ inputs.implementation_ref }}
+          sparse-checkout: |
+            scripts/winget_admission.py
+            scripts/winget_submit.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/winget-candidate
+          merge-multiple: true
+      - name: Reconcile an already submitted deterministic PR before retry
+        id: existing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMISSION_OWNER: ${{ inputs.submission_owner }}
+          VERSION: ${{ needs.candidate.outputs.version }}
+          FINGERPRINT: ${{ needs.candidate.outputs.fingerprint }}
+        run: |
+          python scripts/winget_submit.py reconcile --owner $env:SUBMISSION_OWNER --package $env:PACKAGE_ID --version $env:VERSION --candidate "$env:RUNNER_TEMP/winget-candidate" --fingerprint $env:FINGERPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Existing submission reconciliation failed' }
+      - name: Reconcile release, catalog and exact validated candidate before submission
+        if: steps.existing.outputs.existing == 'false'
+        id: reconcile
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_STATE: ${{ needs.candidate.outputs.state_fingerprint }}
+          FINGERPRINT: ${{ needs.candidate.outputs.fingerprint }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP winget-state
+          python scripts/winget_admission.py admit --root $root --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
+          if ($LASTEXITCODE -ne 0) { throw 'Re-admission failed' }
+          $outputs = Get-Content -LiteralPath $env:GITHUB_OUTPUT
+          if ($outputs -notcontains 'ready=true') {
+            throw 'Catalog or submission state changed; do not submit again'
+          }
+          if ($outputs -notcontains "state_fingerprint=$env:EXPECTED_STATE") { throw 'Release or catalog baseline changed' }
+          python scripts/winget_admission.py check --root $root --package $env:PACKAGE_ID --workflow $env:RELEASE_WORKFLOW --run-id $env:RELEASE_RUN_ID --style $env:POINTER_STYLE --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE --candidate "$env:RUNNER_TEMP/winget-candidate" --expected-fingerprint $env:FINGERPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate re-verification failed' }
+      - name: Submit exact validated manifests using a deterministic branch
+        if: steps.existing.outputs.existing == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.submission_token }}
+          SUBMISSION_OWNER: ${{ inputs.submission_owner }}
+          FINGERPRINT: ${{ needs.candidate.outputs.fingerprint }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/winget_submit.py submit --owner $env:SUBMISSION_OWNER --root "$env:RUNNER_TEMP/winget-state" --candidate "$env:RUNNER_TEMP/winget-candidate" --fingerprint $env:FINGERPRINT --installer-type $env:INSTALLER_TYPE --scope $env:INSTALL_SCOPE
+          if ($LASTEXITCODE -ne 0) { throw 'Submission unconfirmed; reconcile upstream before retry' }
+
+  cleanup:
+    name: Delete exact submitted manifest handoff
+    needs: [candidate, submit]
+    if: always() && needs.submit.result == 'success' && needs.candidate.outputs.artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Delete only this run-owned artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.candidate.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100"
+          rows=$(gh api --paginate "$endpoint" --jq '.artifacts[] | [.id, .name] | @tsv')
+          match=$(printf '%s\n' "$rows" | awk -F '\t' -v id="$ARTIFACT_ID" '$1 == id { print $2 }')
+          if [[ -n "$match" ]]; then
+            [[ "$match" =~ ^winget-candidate-$GITHUB_RUN_ID-[1-9][0-9]*$ ]]
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" >/dev/null
+          fi
+          remaining=$(gh api --paginate "$endpoint" --jq '.artifacts[].id')
+          if grep -Fxq "$ARTIFACT_ID" <<< "$remaining"; then exit 1; fi

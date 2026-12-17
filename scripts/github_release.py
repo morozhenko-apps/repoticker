@@ -9,9 +9,12 @@ import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from release_assets import TYPES, canonical
+
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 REPOSITORY = "morozhenko-apps/repoticker"
+DOWNLOAD_BASE = "https://download.morozhenko.com/dist/RepoTicker/"
 
 
 def unique_object(pairs):
@@ -75,6 +78,23 @@ def api(token, method, suffix, payload=None):
     return data
 
 
+def release_body(version, notes):
+    """Render fixed download links separately from bounded user notes."""
+    if not VERSION.fullmatch(version):
+        raise ValueError("Invalid version")
+    links = []
+    labels = {".deb": "Linux DEB (amd64)", ".AppImage": "Linux AppImage (x64)",
+              ".exe": "Windows installer (x64, unsigned)"}
+    for platform in ("linux", "windows"):
+        for ext in TYPES[platform]:
+            url = DOWNLOAD_BASE + platform + "/" + canonical(version, platform, ext)
+            links.append(f"- [{labels[ext]}]({url}) ([SHA-256]({url}.sha256))")
+    return notes + "\n\n## Downloads\n\n" + "\n".join(links) + (
+        "\n\nVerify the SHA-256 checksum before installing. "
+        "[Installation and updates](https://morozhenko.com/en/repoticker/)."
+    )
+
+
 def matches(data, tag, title, notes):
     if (not isinstance(data, dict) or data.get("tag_name") != tag or
             data.get("name") != title or data.get("body") != notes or
@@ -89,6 +109,7 @@ def reconcile(version, revision, notes, request):
         raise ValueError("Invalid frozen release identity")
     tag = "v" + version
     title = "RepoTicker " + tag
+    notes = release_body(version, notes)
     endpoint = "/releases/tags/" + tag
     existing = request("GET", endpoint)
     if existing is not None:

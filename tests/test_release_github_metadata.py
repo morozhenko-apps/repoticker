@@ -6,20 +6,44 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from github_release import load_notes, reconcile
+from github_release import load_notes, reconcile, release_body
 
 VERSION = "1.2.3"
 REVISION = "a" * 40
 NOTES = "Corrected desktop layout."
+BASE = "https://download.morozhenko.com/dist/RepoTicker/"
+BODY = (NOTES + "\n\n## Downloads\n\n"
+        f"- [Linux DEB (amd64)]({BASE}linux/repoticker_1.2.3_amd64.deb) ([SHA-256]({BASE}linux/repoticker_1.2.3_amd64.deb.sha256))\n"
+        f"- [Linux AppImage (x64)]({BASE}linux/RepoTicker-1.2.3-linux-x64.AppImage) ([SHA-256]({BASE}linux/RepoTicker-1.2.3-linux-x64.AppImage.sha256))\n"
+        f"- [Windows installer (x64, unsigned)]({BASE}windows/RepoTicker-Setup-1.2.3-win-x64.exe) ([SHA-256]({BASE}windows/RepoTicker-Setup-1.2.3-win-x64.exe.sha256))\n\n"
+        "Verify the SHA-256 checksum before installing. "
+        "[Installation and updates](https://morozhenko.com/en/repoticker/).")
 
 
 def release(**changes):
-    return dict(tag_name="v1.2.3", name="RepoTicker v1.2.3", body=NOTES,
+    return dict(tag_name="v1.2.3", name="RepoTicker v1.2.3", body=BODY,
                 draft=False, prerelease=False, assets=[], published_at="2026-01-01T00:00:00Z",
                 **{}) | changes
 
 
 class GitHubReleaseContract(unittest.TestCase):
+    def test_release_body_exact_versioned_downloads(self):
+        self.assertEqual(release_body(VERSION, NOTES), BODY)
+        self.assertNotIn("macos", BODY.lower())
+        self.assertNotIn("latest.json", BODY)
+        self.assertTrue(release_body(VERSION, "界" * 500).startswith("界" * 500 + "\n\n"))
+        with self.assertRaises(ValueError):
+            release_body("../other", NOTES)
+
+    def test_prior_notes_only_release_conflicts_without_mutation(self):
+        calls = []
+        def request(method, endpoint, payload=None):
+            calls.append(method)
+            return release(body=NOTES)
+        with self.assertRaises(ValueError):
+            reconcile(VERSION, REVISION, NOTES, request)
+        self.assertEqual(calls, ["GET"])
+
     def test_exact_notes_version_and_unicode_length(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "notes.json"
@@ -60,7 +84,7 @@ class GitHubReleaseContract(unittest.TestCase):
         self.assertEqual(reconcile(VERSION, REVISION, NOTES, request), "created")
         self.assertEqual([x[0] for x in calls], ["GET", "POST", "GET"])
         self.assertEqual(calls[1][2], {"tag_name": "v1.2.3", "target_commitish": REVISION,
-                         "name": "RepoTicker v1.2.3", "body": NOTES, "draft": False,
+                         "name": "RepoTicker v1.2.3", "body": BODY, "draft": False,
                          "prerelease": False, "generate_release_notes": False})
 
     def test_conflicting_existing_release_never_mutated(self):

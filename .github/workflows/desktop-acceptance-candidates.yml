@@ -13,6 +13,8 @@ on:
       - 'apps/desktop/src-tauri/tauri.conf.json'
       - 'scripts/release_version.py'
       - 'scripts/release_assets.py'
+      - 'scripts/linux_archive.py'
+      - 'tests/test_release_linux_archive.py'
       - 'scripts/install_tauri_cli.py'
       - 'scripts/tauri-cli-lock.patch'
       - 'tests/test_release_build_toolchain.py'
@@ -68,13 +70,23 @@ jobs:
           set -euo pipefail
           VERSION="$(python3 scripts/release_version.py)"
           python3 scripts/release_assets.py collect --source target/release/bundle --target "$OUT" --platform linux --version "$VERSION"
+          python3 scripts/linux_archive.py --deb "$OUT/repoticker_${VERSION}_amd64.deb" --version "$VERSION" --output "$OUT"
           (cd "$OUT" && sha256sum -c -- *.sha256)
           printf '%s\n' "$GITHUB_SHA" > "$OUT/SOURCE_SHA.txt"
           printf '%s\n' 'UNRELEASED dev acceptance only: not signed APT, not an official release.' > "$OUT/NOT_A_RELEASE.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         with:
           name: repoticker-acceptance-linux
-          path: ${{ runner.temp }}/candidate-linux/*
+          path: |
+            ${{ runner.temp }}/candidate-linux/repoticker_*.deb
+            ${{ runner.temp }}/candidate-linux/repoticker_*.deb.sha256
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.AppImage
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.AppImage.sha256
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.tar.gz
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.tar.gz.sha256
+            ${{ runner.temp }}/candidate-linux/part.json
+            ${{ runner.temp }}/candidate-linux/SOURCE_SHA.txt
+            ${{ runner.temp }}/candidate-linux/NOT_A_RELEASE.txt
           if-no-files-found: error
           retention-days: 7
 

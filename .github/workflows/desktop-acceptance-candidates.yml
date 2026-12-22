@@ -14,6 +14,9 @@ on:
       - 'scripts/release_version.py'
       - 'scripts/release_assets.py'
       - 'scripts/linux_archive.py'
+      - 'scripts/linux_rpm.py'
+      - 'tests/test_release_linux_rpm.py'
+      - 'packaging/rpm/repoticker.spec'
       - 'tests/test_release_linux_archive.py'
       - 'scripts/install_tauri_cli.py'
       - 'scripts/tauri-cli-lock.patch'
@@ -52,7 +55,7 @@ jobs:
       - name: Install platform dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols
+          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols rpm
       - name: Verify locked sources and install Tauri CLI
         run: |
           cargo metadata --locked --no-deps --format-version 1 > /dev/null
@@ -71,6 +74,7 @@ jobs:
           VERSION="$(python3 scripts/release_version.py)"
           python3 scripts/release_assets.py collect --source target/release/bundle --target "$OUT" --platform linux --version "$VERSION"
           python3 scripts/linux_archive.py --deb "$OUT/repoticker_${VERSION}_amd64.deb" --version "$VERSION" --output "$OUT"
+          python3 scripts/linux_rpm.py --deb "$OUT/repoticker_${VERSION}_amd64.deb" --archive "$OUT/RepoTicker-${VERSION}-linux-x64.tar.gz" --version "$VERSION" --output "$OUT"
           (cd "$OUT" && sha256sum -c -- *.sha256)
           printf '%s\n' "$GITHUB_SHA" > "$OUT/SOURCE_SHA.txt"
           printf '%s\n' 'UNRELEASED dev acceptance only: not signed APT, not an official release.' > "$OUT/NOT_A_RELEASE.txt"
@@ -84,6 +88,8 @@ jobs:
             ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.AppImage.sha256
             ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.tar.gz
             ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.tar.gz.sha256
+            ${{ runner.temp }}/candidate-linux/repoticker-*-1.x86_64.rpm
+            ${{ runner.temp }}/candidate-linux/repoticker-*-1.x86_64.rpm.sha256
             ${{ runner.temp }}/candidate-linux/part.json
             ${{ runner.temp }}/candidate-linux/SOURCE_SHA.txt
             ${{ runner.temp }}/candidate-linux/NOT_A_RELEASE.txt

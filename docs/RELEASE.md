@@ -26,6 +26,21 @@ on a supported Linux environment before enabling official delivery. Do not
 change the current public v1 manifest, signed APT, protected release artifact
 set, direct URLs or store submissions in this candidate stage.
 
+## Linux RPM candidate
+
+The unpublished Linux candidate may derive an amd64 RPM from the same verified
+DEB and TAR.GZ bytes with a standard RPM recipe. Preserve the existing package
+name, application binary, private Tauri plugin path, desktop entry, icon and
+Apache license. Generate ELF dependencies, including symbol-version requirements,
+using RPM's dependency tooling; explicitly require the dynamically loaded tray
+library and GTK/WebKit/layer-shell runtime capabilities. No maintainer scripts,
+privileged installation on the build host or second application compilation.
+Validate the RPM identity, files, modes, dependency metadata, checksums and
+exact original payload. A built RPM is not proof of Fedora or openSUSE install,
+launch, update or repository acceptance; those gates precede enabling any
+public download, COPR or OBS recipe submission. Existing DEB/AppImage, signed
+APT and current public manifest remain unchanged until separate acceptance.
+
 ## Release contract
 
 Release source and packages are immutable. The release workflow accepts a version tag on the exact approved `main` commit, verifies that Cargo and Tauri versions match and builds Linux and Windows packages.

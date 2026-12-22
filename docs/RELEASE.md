@@ -10,6 +10,22 @@ RepoTicker v1.1.1 was published on 13 December 2026 from the approved `main` rel
 
 The distribution contains a Linux DEB package, Linux AppImage and Windows NSIS installer. The Windows installer is **not code-signed**. Downloadable binaries are hosted in the product distribution rather than attached to the GitHub Release. Verify the published SHA-256 hash before installing.
 
+## Linux archive candidate
+
+The existing unpublished Linux acceptance job may package a TAR.GZ candidate
+from the exact checksum-verified DEB payload, without compiling a second
+application. Keep its executable, desktop file, icon and Tauri GStreamer
+plugin unchanged, with the original license and a rootless launcher. Verify
+architecture, package identity, explicit payload allowlist, executable modes,
+and a deterministic archive/checksum. The archive requires compatible system
+libraries; it is not an AppImage and does not install those dependencies or
+register an automatically managed system package. Its desktop file is supplied
+for future recipe-based installation, not automatically registered by the
+launcher. Native launch, data-preserving update and removal must be accepted
+on a supported Linux environment before enabling official delivery. Do not
+change the current public v1 manifest, signed APT, protected release artifact
+set, direct URLs or store submissions in this candidate stage.
+
 ## Release contract
 
 Release source and packages are immutable. The release workflow accepts a version tag on the exact approved `main` commit, verifies that Cargo and Tauri versions match and builds Linux and Windows packages.

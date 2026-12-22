@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from github_release import load_notes, reconcile, release_body
@@ -99,23 +100,35 @@ class GitHubReleaseContract(unittest.TestCase):
                 reconcile(VERSION, REVISION, NOTES, request)
             self.assertEqual(calls, ["GET"])
 
-    def test_uncertain_create_is_not_replayed_without_readback(self):
+    def test_uncertain_create_is_reconciled_without_replay(self):
         calls = []
         def request(method, endpoint, payload=None):
             calls.append(method)
             if method == "POST":
                 raise ValueError("Ambiguous response")
-            return None
-        with self.assertRaises(ValueError):
-            reconcile(VERSION, REVISION, NOTES, request)
-        self.assertEqual(calls, ["GET", "POST"])
-        self.assertEqual(reconcile(VERSION, REVISION, NOTES, lambda *args: release()), "existing")
+            return release() if len(calls) == 4 else None
+        with patch("github_release.time.sleep") as sleep:
+            self.assertEqual(reconcile(VERSION, REVISION, NOTES, request), "created")
+        self.assertEqual(calls, ["GET", "POST", "GET", "GET"])
+        sleep.assert_called_once_with(3)
 
-    def test_missing_or_conflicting_readback_is_failure(self):
-        for result in (None, release(body="Different")):
-            replies = iter([None, release(), result])
+    def test_missing_readback_is_bounded(self):
+        calls = []
+        def request(method, endpoint, payload=None):
+            calls.append(method)
+            return None
+        with patch("github_release.time.sleep") as sleep:
+            with self.assertRaisesRegex(ValueError, "readback not confirmed"):
+                reconcile(VERSION, REVISION, NOTES, request)
+        self.assertEqual(calls, ["GET", "POST"] + ["GET"] * 5)
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_conflicting_readback_fails_immediately(self):
+        replies = iter([None, release(), release(body="Different")])
+        with patch("github_release.time.sleep") as sleep:
             with self.assertRaises(ValueError):
                 reconcile(VERSION, REVISION, NOTES, lambda *args: next(replies))
+        sleep.assert_not_called()
 
     def test_invalid_frozen_identity_cannot_call_provider(self):
         def forbidden(*args):

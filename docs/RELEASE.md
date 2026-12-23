@@ -47,6 +47,13 @@ public download, COPR or OBS recipe submission. Candidate artifacts are retained
 for one day, including verified files when a distro transaction fails. Existing DEB/AppImage, signed
 APT and current public manifest remain unchanged until separate acceptance.
 
+The next authorized forward release uses common public manifest schema 2 with
+exact existing DEB, AppImage and NSIS installer descriptors, including size and
+SHA-256. Legacy pointer admission remains read-only during transition; never
+rewrite accepted same-version metadata. WinGet admission reads both existing
+and new schemas and checks the exact installer descriptor; no store submission
+is enabled by this source migration. TAR.GZ and RPM remain candidates only.
+
 ## Release contract
 
 Release source and packages are immutable. The release workflow accepts a version tag on the exact approved `main` commit, verifies that Cargo and Tauri versions match and builds Linux and Windows packages.

@@ -15,7 +15,7 @@ The distribution contains a Linux DEB package, Linux AppImage and Windows NSIS i
 The existing unpublished Linux acceptance job may package a TAR.GZ candidate
 from the exact checksum-verified DEB payload, without compiling a second
 application. Keep its executable, desktop file, icon and Tauri GStreamer
-plugin unchanged, with the original license and a rootless launcher. Verify
+plugin unchanged, with the original license, NOTICE and a rootless launcher. Verify
 architecture, package identity, explicit payload allowlist, executable modes,
 and a deterministic archive/checksum. The archive requires compatible system
 libraries; it is not an AppImage and does not install those dependencies or
@@ -31,7 +31,8 @@ set, direct URLs or store submissions in this candidate stage.
 The unpublished Linux candidate may derive an amd64 RPM from the same verified
 DEB and TAR.GZ bytes with a standard RPM recipe. Preserve the existing package
 name, application binary, private Tauri plugin path, desktop entry, icon and
-Apache license. Generate ELF dependencies, including symbol-version requirements,
+Apache license and NOTICE. Use the same offline package conformance reader and
+fixtures as the other Linux candidate family. Generate ELF dependencies, including symbol-version requirements,
 using RPM's dependency tooling; explicitly require the dynamically loaded tray
 library and GTK/WebKit/layer-shell runtime capabilities. No maintainer scripts,
 privileged installation on the build host or second application compilation.

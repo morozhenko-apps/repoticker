@@ -16,9 +16,9 @@ PREFIX = f"RepoTicker-{VERSION}-linux-x64"
 ELF64_AMD64 = b"\x7fELF\x02\x01" + b"\0" * 12 + b"\x3e\x00" + b"\0" * 44
 PAYLOAD = {
     "usr/bin/repoticker": (ELF64_AMD64 + b"application", 0o755),
-    "usr/share/applications/repoticker.desktop": (b"[Desktop Entry]\nName=RepoTicker\nExec=repoticker\n", 0o644),
+    "usr/share/applications/repoticker.desktop": (b"[Desktop Entry]\nName=RepoTicker\nExec=repoticker\nIcon=repoticker\n", 0o644),
     "usr/share/icons/hicolor/256x256/apps/repoticker.png": (b"\x89PNG\r\n\x1a\nfixture", 0o644),
-    "usr/lib/repoticker/gstreamer-1.0/libgsttauriasset.so": (ELF64_AMD64 + b"plugin", 0o644),
+    "usr/lib/repoticker/gstreamer-1.0/libgsttauriasset.so": (ELF64_AMD64[:16] + b"\x03\x00" + ELF64_AMD64[18:] + b"plugin", 0o644),
 }
 DEPS = "libgtk-layer-shell0, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
 
@@ -48,6 +48,8 @@ class LinuxArchiveContract(unittest.TestCase):
                 continue
             target.write_bytes(payload)
             target.chmod(mode)
+        for directory in [package_dir, *(p for p in package_dir.rglob("*") if p.is_dir())]:
+            directory.chmod(0o755)
         subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(package_dir), str(self.deb)],
                        check=True, capture_output=True)
         self.side.write_text(f"{hashlib.sha256(self.deb.read_bytes()).hexdigest()}  {self.deb.name}\n")
@@ -65,7 +67,7 @@ class LinuxArchiveContract(unittest.TestCase):
         result = self.build()
         self.assertEqual(result.name, PREFIX + ".tar.gz")
         with tarfile.open(result, "r:gz") as archive:
-            expected = set(PAYLOAD) | {"LICENSE", "README.txt", "run-repoticker"}
+            expected = set(PAYLOAD) | {"LICENSE", "NOTICE", "README.txt", "run-repoticker"}
             self.assertEqual(set(archive.getnames()), {f"{PREFIX}/{name}" for name in expected})
             for name, (payload, mode) in PAYLOAD.items():
                 info = archive.getmember(f"{PREFIX}/{name}")
@@ -75,6 +77,7 @@ class LinuxArchiveContract(unittest.TestCase):
             self.assertEqual(archive.getmember(f"{PREFIX}/run-repoticker").mode, 0o755)
             self.assertIn(b"GST_PLUGIN_PATH_1_0", archive.extractfile(f"{PREFIX}/run-repoticker").read())
             self.assertEqual(archive.extractfile(f"{PREFIX}/LICENSE").read(), (ROOT / "LICENSE").read_bytes())
+            self.assertEqual(archive.extractfile(f"{PREFIX}/NOTICE").read(), (ROOT / "NOTICE").read_bytes())
             self.assertIn(DEPS.encode(), archive.extractfile(f"{PREFIX}/README.txt").read())
         checksum = (self.output / (result.name + ".sha256")).read_text()
         self.assertEqual(checksum, f"{hashlib.sha256(result.read_bytes()).hexdigest()}  {result.name}\n")

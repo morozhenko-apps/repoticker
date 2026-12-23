@@ -32,9 +32,11 @@ install -Dm644 usr/lib/repoticker/gstreamer-1.0/libgsttauriasset.so %{buildroot}
 install -Dm644 usr/share/applications/repoticker.desktop %{buildroot}/usr/share/applications/repoticker.desktop
 install -Dm644 usr/share/icons/hicolor/256x256/apps/repoticker.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/repoticker.png
 install -Dm644 LICENSE %{buildroot}/usr/share/licenses/repoticker/LICENSE
+install -Dm644 NOTICE %{buildroot}/usr/share/licenses/repoticker/NOTICE
 
 %files
 %license /usr/share/licenses/repoticker/LICENSE
+%license /usr/share/licenses/repoticker/NOTICE
 /usr/bin/repoticker
 %dir /usr/lib/repoticker
 %dir /usr/lib/repoticker/gstreamer-1.0

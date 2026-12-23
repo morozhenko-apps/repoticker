@@ -16,6 +16,8 @@ on:
       - 'scripts/linux_archive.py'
       - 'scripts/linux_rpm.py'
       - 'scripts/linux_package_conformance.py'
+      - 'scripts/rpm_native_acceptance.sh'
+      - 'tests/test_release_rpm_native_acceptance.py'
       - 'tests/test_release_linux_package_conformance.py'
       - 'NOTICE'
       - 'tests/test_release_linux_rpm.py'
@@ -70,6 +72,7 @@ jobs:
           NO_STRIP: 'true'
         run: cargo tauri build --verbose --bundles deb,appimage -- --locked
       - name: Validate artifact integrity and label source
+        id: package_integrity
         env:
           OUT: ${{ runner.temp }}/candidate-linux
         run: |
@@ -81,7 +84,15 @@ jobs:
           (cd "$OUT" && sha256sum -c -- *.sha256)
           printf '%s\n' "$GITHUB_SHA" > "$OUT/SOURCE_SHA.txt"
           printf '%s\n' 'UNRELEASED dev acceptance only: not signed APT, not an official release.' > "$OUT/NOT_A_RELEASE.txt"
+      - name: Native RPM transaction acceptance (Fedora and openSUSE)
+        env:
+          OUT: ${{ runner.temp }}/candidate-linux
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/release_version.py)"
+          bash scripts/rpm_native_acceptance.sh repoticker "$VERSION" "$OUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() && steps.package_integrity.outcome == 'success' }}
         with:
           name: repoticker-acceptance-linux
           path: |
@@ -97,7 +108,7 @@ jobs:
             ${{ runner.temp }}/candidate-linux/SOURCE_SHA.txt
             ${{ runner.temp }}/candidate-linux/NOT_A_RELEASE.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   windows:
     name: Windows acceptance NSIS candidate
@@ -148,4 +159,4 @@ jobs:
           name: repoticker-acceptance-windows
           path: ${{ runner.temp }}/candidate-windows/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

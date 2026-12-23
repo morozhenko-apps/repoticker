@@ -310,11 +310,11 @@ class PublicationFixture(unittest.TestCase):
         self.assertEqual(manifest["version"], VERSION)
         self.assertEqual(manifest["tag"], "v" + VERSION)
         self.assertEqual(manifest["commit"], COMMIT)
-        values = [
-            manifest["files"]["linux"]["deb"],
-            manifest["files"]["linux"]["appimage"],
-            manifest["files"]["windows"]["installer"],
-        ]
+        self.assertEqual(manifest["schema"], 2)
+        self.assertIsNone(manifest["revision"])
+        values = manifest["files"]
+        self.assertEqual([(item["platform"],item["arch"],item["flavor"],item["format"]) for item in values],
+                         [("linux","x64","desktop","deb"),("linux","x64","desktop","appimage"),("windows","x64","desktop","nsis")])
         self.assertEqual(len(values), 3)
         for item in values:
             self.assertIn(item["url"].removeprefix(release.BASE), immutable)
@@ -388,6 +388,28 @@ class PublicationFixture(unittest.TestCase):
         immutable, _, _ = self.planned()
         return release.latest_manifest(immutable, VERSION, COMMIT)
 
+    def legacy_pointer(self):
+        current = self.candidate_pointer()
+        files = [{k: d[k] for k in ("url", "sha256", "size")} for d in current["files"]]
+        return {"schema":1,"product":"RepoTicker","version":VERSION,"tag":"v"+VERSION,"commit":COMMIT,
+                "files":{"linux":{"deb":files[0],"appimage":files[1]},"windows":{"installer":files[2]}}}
+
+    def test_legacy_same_version_is_never_rewritten(self):
+        client = UploadSafetyTests.FakeS3()
+        self.put_remote(client, "latest.json", json.dumps(self.legacy_pointer()).encode())
+        _, _, receipt = self.offline_publication(client=client, reject="legacy updater manifest")
+        self.assertEqual(client.writes, [])
+        self.assertFalse(receipt.exists())
+
+    def test_older_legacy_pointer_advances_only_forward(self):
+        client = UploadSafetyTests.FakeS3()
+        pointer = json.dumps(self.legacy_pointer()).replace(VERSION, "0.0.9").encode()
+        self.put_remote(client, "latest.json", pointer)
+        _, seen, receipt = self.offline_publication(client=client)
+        self.assertTrue(receipt.exists())
+        self.assertEqual(seen[-1], "latest.json")
+        self.assertEqual(json.loads(client.objects[release.PREFIX+"latest.json"][0])["schema"], 2)
+
     def test_newer_pointer_blocks_all_writes(self):
         client = UploadSafetyTests.FakeS3()
         newer = json.dumps(self.candidate_pointer()).replace(VERSION, "0.2.0").encode()
@@ -404,7 +426,7 @@ class PublicationFixture(unittest.TestCase):
                 if field == "commit":
                     pointer["commit"] = "b" * 40
                 else:
-                    pointer["files"]["linux"]["deb"]["sha256"] = "f" * 64
+                    pointer["files"][0]["sha256"] = "f" * 64
                 self.put_remote(client, "latest.json", json.dumps(pointer).encode())
                 _, _, receipt = self.offline_publication(client=client, reject="different source or package bytes")
                 self.assertEqual(client.writes, [])

@@ -37,9 +37,14 @@ using RPM's dependency tooling; explicitly require the dynamically loaded tray
 library and GTK/WebKit/layer-shell runtime capabilities. No maintainer scripts,
 privileged installation on the build host or second application compilation.
 Validate the RPM identity, files, modes, dependency metadata, checksums and
-exact original payload. A built RPM is not proof of Fedora or openSUSE install,
-launch, update or repository acceptance; those gates precede enabling any
-public download, COPR or OBS recipe submission. Existing DEB/AppImage, signed
+exact original payload. The hosted development candidate job uses pinned Fedora
+45 and openSUSE Tumbleweed containers to check native dependency resolution,
+installation, loader/symbol readback, same-version reinstall and removal.
+Only the verified unsigned local candidate is exempt from a local signature
+check; repository signature checks remain enabled. This does not establish
+graphical launch or a real previous-version update, and cannot authorize
+public download, COPR or OBS recipe submission. Candidate artifacts are retained
+for one day, including verified files when a distro transaction fails. Existing DEB/AppImage, signed
 APT and current public manifest remain unchanged until separate acceptance.
 
 ## Release contract

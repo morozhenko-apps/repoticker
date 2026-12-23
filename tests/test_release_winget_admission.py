@@ -2,8 +2,10 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 spec = importlib.util.spec_from_file_location("winget_admission", Path(__file__).resolve().parents[1] / "scripts" / "winget_admission.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -44,6 +46,31 @@ class AdmissionTests(unittest.TestCase):
         result = self.admit()
         self.assertEqual(result["url"], self.url)
         self.assertEqual(result["sha256"], "B" * 64)
+
+    def test_v2_exact_installer_requires_correct_product_and_format(self):
+        from test_release_public_manifest import fixture
+        for product, style, format_ in (("RepoTicker","hashed","nsis"), ("CFVigil","hashed","nsis"),
+                                        ("ArcVault","versioned","inno"), ("Picturix","alias","inno")):
+            with self.subTest(product=product):
+                self.package = "morozhenko." + product
+                self.repo = "morozhenko-apps/" + product.lower()
+                self.run["head_repository"]["full_name"] = self.repo
+                self.pointer = fixture(product)
+                self.pointer["commit"] = self.commit
+                windows = next(x for x in self.pointer["files"] if x["platform"] == "windows")
+                self.url = windows["url"]
+                state = self.admit(style)
+                self.assertEqual(state["url"], self.url)
+                self.assertEqual(state["sha256"], windows["sha256"].upper())
+                self.assertEqual(state["size"], windows["size"])
+                windows["format"] = "nsis" if format_ == "inno" else "inno"
+                with self.assertRaises(module.Rejected):
+                    self.admit(style)
+
+    def test_reusable_checkout_includes_pinned_validator(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/winget-update-reusable.yml").read_text()
+        self.assertEqual(text.count("scripts/public_release_manifest.py"), 2)
+        self.assertEqual(text.count("ref: ${{ inputs.implementation_ref }}"), 2)
 
     def test_failed_release_rejected(self):
         self.run["conclusion"] = "failure"

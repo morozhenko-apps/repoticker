@@ -11,6 +11,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from public_release_manifest import parse as parse_public_manifest
 
 UPSTREAM = "microsoft/winget-pkgs"
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
@@ -106,7 +107,9 @@ def release_state(package_id, repo, workflow, run_id, style, read_api=api, read_
     require(COMMIT.fullmatch(commit), "run-commit")
 
     base = f"https://download.morozhenko.com/dist/{product}/"
-    pointer = decode_json(read_public(base + "latest.json", 16384))
+    pointer_bytes = read_public(base + "latest.json", 16384)
+    pointer = decode_json(pointer_bytes)
+    require(isinstance(pointer, dict), "pointer-object")
     version = pointer.get("version")
     version_key(version)
     require(pointer.get("tag") == "v" + version and pointer.get("commit") == commit, "published-source-mismatch")
@@ -115,26 +118,40 @@ def release_state(package_id, repo, workflow, run_id, style, read_api=api, read_
             and tag["object"].get("sha") == commit, "tag-source-mismatch")
     filename = f"{product}-Setup-{version}-win-x64.exe"
     url = base + "windows/" + filename
-    windows = pointer.get("files", {}).get("windows", {})
-    require(isinstance(windows, dict), "windows-pointer")
-    size = None
-    if style == "hashed":
-        require(type(pointer.get("schema")) is int and pointer["schema"] == 1
-                and pointer.get("product") == product, "pointer-schema")
-        record = windows.get("installer")
-        require(isinstance(record, dict) and record.get("url") == url, "versioned-installer-url")
-        digest, size = record.get("sha256", ""), record.get("size")
+    if pointer.get("schema") == 2:
+        require(style in {"hashed", "versioned", "alias"}, "pointer-style")
+        try:
+            validated = parse_public_manifest(pointer_bytes, product)
+        except (ValueError, TypeError):
+            raise Rejected("pointer-schema-v2") from None
+        expected_format = "inno" if product in {"ArcVault", "Picturix"} else "nsis"
+        candidates = [item for item in validated["files"] if
+                      (item["platform"], item["arch"], item["flavor"], item["format"]) ==
+                      ("windows", "x64", "desktop", expected_format)]
+        require(len(candidates) == 1 and candidates[0]["url"] == url, "versioned-installer-url")
+        digest, size = candidates[0]["sha256"], candidates[0]["size"]
         require(type(size) is int and 0 < size <= MAX_INSTALLER, "installer-size")
-    elif style in {"versioned", "alias"}:
-        require(type(pointer.get("schema_version")) is int and pointer["schema_version"] == 1, "pointer-schema")
-        expected = url if style == "versioned" else base + f"windows/{product}-Setup-latest-win-x64.exe"
-        require(windows.get("desktop") == expected, "windows-pointer")
-        sidecar = read_public(url + ".sha256", 1024).decode("ascii").strip()
-        match = re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+(?:\*)?" + re.escape(filename), sidecar)
-        require(match is not None, "checksum-sidecar")
-        digest = match.group(1)
     else:
-        raise Rejected("pointer-style")
+        windows = pointer.get("files", {}).get("windows", {})
+        require(isinstance(windows, dict), "windows-pointer")
+        size = None
+        if style == "hashed":
+            require(type(pointer.get("schema")) is int and pointer["schema"] == 1
+                    and pointer.get("product") == product, "pointer-schema")
+            record = windows.get("installer")
+            require(isinstance(record, dict) and record.get("url") == url, "versioned-installer-url")
+            digest, size = record.get("sha256", ""), record.get("size")
+            require(type(size) is int and 0 < size <= MAX_INSTALLER, "installer-size")
+        elif style in {"versioned", "alias"}:
+            require(type(pointer.get("schema_version")) is int and pointer["schema_version"] == 1, "pointer-schema")
+            expected = url if style == "versioned" else base + f"windows/{product}-Setup-latest-win-x64.exe"
+            require(windows.get("desktop") == expected, "windows-pointer")
+            sidecar = read_public(url + ".sha256", 1024).decode("ascii").strip()
+            match = re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+(?:\*)?" + re.escape(filename), sidecar)
+            require(match is not None, "checksum-sidecar")
+            digest = match.group(1)
+        else:
+            raise Rejected("pointer-style")
     require(isinstance(digest, str) and SHA.fullmatch(digest), "installer-sha256")
     return {"package": package_id, "product": product, "version": version,
             "commit": commit, "url": url, "sha256": digest.upper(), "size": size}

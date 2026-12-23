@@ -21,6 +21,8 @@ on:
       - 'scripts/rpm_channel_recipe.py'
       - 'scripts/aur_channel_recipe.py'
       - 'scripts/verify_linux_channel_recipes.py'
+      - 'scripts/aur_native_acceptance.py'
+      - 'scripts/aur_native_acceptance.sh'
       - 'tests/test_release_linux_channel_dryrun.py'
       - 'tests/test_release_deb_native_acceptance.py'
       - 'tests/test_release_deb_native_workflow.py'
@@ -123,6 +125,15 @@ jobs:
             --product RepoTicker --version "$VERSION" --commit "$GITHUB_SHA" \
             --archive "$OUT/RepoTicker-${VERSION}-linux-x64.tar.gz" \
             --template packaging/rpm/repoticker.spec --work-root "$RUNNER_TEMP"
+      - name: Native Arch AUR package transaction acceptance
+        env:
+          OUT: ${{ runner.temp }}/candidate-linux
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/release_version.py)"
+          python3 scripts/aur_native_acceptance.py \
+            --product RepoTicker --version "$VERSION" --commit "$GITHUB_SHA" \
+            --archive "$OUT/RepoTicker-${VERSION}-linux-x64.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() && steps.package_integrity.outcome == 'success' }}
         with:

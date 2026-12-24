@@ -363,7 +363,10 @@ function renderRepoChoices() {
 
 async function refreshRepoInventory() {
   const revision = ++repoInventoryRevision;
-  const id = availableAccounts.get(selectedScope);
+  const scope = selectedScope;
+  const id = availableAccounts.get(scope);
+  const isCurrent = () => revision === repoInventoryRevision && githubConnected &&
+    sameGithubIdentity(selectedScope, scope) && availableAccounts.get(selectedScope) === id;
   const panel = byId("github-repo-controls");
   panel.hidden = !githubConnected || !id || !selectedScope;
   repoInventory = [];
@@ -375,8 +378,10 @@ async function refreshRepoInventory() {
     const all = new Set();
     let complete = false;
     for (let page = 1; page <= 10; page++) {
+      if (!isCurrent()) return;
       const payload = await invoke("github_api_get", { path:
         "/user/installations/" + id + "/repositories?per_page=100&page=" + page });
+      if (!isCurrent()) return;
       if (!Array.isArray(payload?.repositories) ||
           payload.repositories.length > 100) throw Error("Invalid repository list");
       for (const item of payload.repositories) {
@@ -386,7 +391,7 @@ async function refreshRepoInventory() {
         if (typeof name !== "string") throw Error("Invalid repository list");
         const parts = name.split("/");
         if (parts.length === 2 &&
-            parts[0].toLowerCase() === selectedScope.toLowerCase() &&
+            parts[0].toLowerCase() === scope.toLowerCase() &&
             validRepoName(parts[1])) all.add(name);
       }
       if (payload.repositories.length < 100) {
@@ -394,12 +399,12 @@ async function refreshRepoInventory() {
         break;
       }
     }
-    if (revision !== repoInventoryRevision) return;
+    if (!isCurrent()) return;
     repoInventory = [...all].sort((a, b) => a.localeCompare(b));
     repoInventoryComplete = complete;
     repoInventoryReady = true;
   } catch {
-    if (revision !== repoInventoryRevision) return;
+    if (!isCurrent()) return;
     // Never erase a previously saved selection due to network failure.
     repoInventoryReady = false;
   }
@@ -436,6 +441,7 @@ function clearMonitorScopes() {
 
 async function refreshMonitorScopes() {
   const revision = ++monitorScopesRevision;
+  const isCurrent = () => revision === monitorScopesRevision && githubConnected;
   const row = byId("github-monitor-scope-row");
   row.hidden = !githubConnected;
   if (!githubConnected) {
@@ -455,9 +461,14 @@ async function refreshMonitorScopes() {
     // by Settings and the background monitor; never assume page 1 is all.
     const [config, inventory] = await Promise.all([
       invoke("get_monitor_scope"),
-      listAvailableInstallations(path => invoke("github_api_get", { path }))
+      listAvailableInstallations(async path => {
+        if (!isCurrent()) throw Error("Stale installation inventory");
+        const response = await invoke("github_api_get", { path });
+        if (!isCurrent()) throw Error("Stale installation inventory");
+        return response;
+      })
     ]);
-    if (revision !== monitorScopesRevision || !githubConnected) return;
+    if (!isCurrent()) return;
     traceStartup("settings.installations_ready");
     const select = byId("github-monitor-scope");
     select.dir = "ltr"; // Account identifiers are not translated UI strings.
@@ -481,11 +492,11 @@ async function refreshMonitorScopes() {
         !githubStartedHere && !disconnectPending) {
       try {
         await invoke("github_set_monitor_org", { org: accounts[0], repositories: [] });
-        if (revision !== monitorScopesRevision || !githubConnected) return;
+        if (!isCurrent()) return;
         githubScopeAtOpen = accounts[0];
         selectedScope = accounts[0];
       } catch {
-        if (revision !== monitorScopesRevision || !githubConnected) return;
+        if (!isCurrent()) return;
         // Failed auto-initialization must stay retryable through explicit OK.
         githubScopeTouched = true;
         githubMessage("Cannot save GitHub monitoring account.", true);
@@ -514,10 +525,10 @@ async function refreshMonitorScopes() {
     if (!inventory.complete) githubMessage(
       "GitHub installation list incomplete. Some accounts may be unavailable.", true);
     await refreshRepoInventory();
-    if (revision !== monitorScopesRevision || !githubConnected) return;
+    if (!isCurrent()) return;
     updateApply();
   } catch {
-    if (revision !== monitorScopesRevision || !githubConnected) return;
+    if (!isCurrent()) return;
     githubMessage("GitHub authorized; cannot list available installations.", true);
     updateApply();
   }

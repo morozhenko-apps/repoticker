@@ -3078,3 +3078,44 @@ test("Invalid Hybrid input explains the disabled OK without echoing credential t
     assert.ok(!ui.calls.some(([name]) => name === "relay_stage_secret"));
   } finally { ui.restore(); }
 });
+
+test("Given a full stale installation page When disconnecting Then no subsequent provider page is requested", async () => {
+  const ui = await fixture("stale-full-installation-page", true, [], { deferInstallations: true });
+  const calls = () => ui.calls.filter(([name, args]) =>
+    name === "github_api_get" && args.path.startsWith("/user/installations?"));
+  try {
+    assert.equal(calls().length, 1);
+    await ui.node("github-disconnect").fire("click");
+    ui.releaseInstallations({ installations: Array.from({ length: 100 }, (_, i) =>
+      ({ id: i + 1, account: { login: "fixture-" + i } })) });
+    await tick(); await tick();
+    assert.equal(calls().length, 1, "stale authorization must stop pagination");
+    assert.equal(ui.node("github-monitor-scope-row").hidden, true);
+    assert.equal(ui.node("github-repo-controls").hidden, true);
+    assert.equal(ui.tokenRemoved, false);
+  } finally { ui.restore(); }
+});
+
+test("Given a full stale repository page When switching owner Then no subsequent old-owner page is requested", async () => {
+  const ui = await fixture("stale-full-repository-page", true, ["one/core"], {
+    deferRepositoryForAccount: "one"
+  });
+  const oldCalls = () => ui.calls.filter(([name, args]) =>
+    name === "github_api_get" && args.path.includes("/1/repositories?"));
+  try {
+    assert.equal(oldCalls().length, 1);
+    ui.node("github-monitor-scope").value = "two";
+    await ui.node("github-monitor-scope").fire("change");
+    await tick(); await tick();
+    ui.node("github-repo-mode").value = "selected";
+    await ui.node("github-repo-mode").fire("change");
+    const before = ui.node("github-repo-list").children.map(row => row.children[1]?.textContent);
+    assert.ok(before.includes("two/api"));
+    ui.releaseRepositoryInventory({ repositories: Array.from({ length: 100 }, (_, i) =>
+      ({ full_name: "one/fixture-" + i })) });
+    await tick(); await tick();
+    assert.equal(oldCalls().length, 1, "stale owner must stop pagination");
+    assert.deepEqual(ui.node("github-repo-list").children.map(row => row.children[1]?.textContent), before);
+    assert.equal(ui.monitorOrg, "one");
+  } finally { ui.restore(); }
+});

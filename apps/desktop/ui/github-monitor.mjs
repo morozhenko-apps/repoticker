@@ -229,6 +229,12 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   onRefreshState = () => {}, onCiStatus = null, onDetailPresentation = () => {}, now = () => Date.now() }) {
   let busy = false;
   let rerunKind = null;
+  let deferredAutomaticKind = null;
+  let trailingRelayTasks = false;
+  const mergeKinds = (left, right) => left && right && left !== right ? "all" : (left ?? right);
+  function deferAutomatic(kind) {
+    deferredAutomaticKind = mergeKinds(deferredAutomaticKind, kind);
+  }
   let lastState = null;
   let lastPresented = null;
   let lastCiStatuses = null;
@@ -288,6 +294,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     showCiStatuses(null);
     lastPresented = null;
     selectionRevision++;
+    deferredAutomaticKind = null;
+    trailingRelayTasks = false;
     onDetailPresentation(null, message);
     budgetIntervalMs = 0;
     minIntervalMs = monitorRefreshDelay(100);
@@ -309,14 +317,45 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       onError(error);
     }
   }
+  function automaticBlocked() {
+    const timestamp = now();
+    const recoveryDue = cooldownUntil > 0 && timestamp >= cooldownUntil;
+    return timestamp < cooldownUntil || (!recoveryDue && budgetIntervalMs > 0 &&
+      timestamp - lastAttempt < budgetIntervalMs);
+  }
+  function drainAutomatic(kind = null) {
+    if (busy || !deferredAutomaticKind || automaticBlocked()) return false;
+    const next = mergeKinds(deferredAutomaticKind, kind);
+    deferredAutomaticKind = null;
+    void refresh(true, next, true);
+    return true;
+  }
   async function refresh(force = false, kind = "all", automatic = false) {
     if (!["all", "runners", "tasks"].includes(kind)) return;
     const recoveryDue = cooldownUntil > 0 && now() >= cooldownUntil;
-    if (automatic && !recoveryDue && budgetIntervalMs > 0 &&
-        now() - lastAttempt < budgetIntervalMs) return;
-    if (busy) {
-      if (force) rerunKind = rerunKind && rerunKind !== kind ? "all" : kind;
+    if ((automatic || !force) && automaticBlocked()) {
+      if (automatic && force) deferAutomatic(kind);
       return;
+    }
+    if (busy) {
+      if (force) {
+        if (automatic) deferAutomatic(kind);
+        else rerunKind = mergeKinds(rerunKind, kind);
+      }
+      return;
+    }
+    if (automatic && force) {
+      kind = mergeKinds(deferredAutomaticKind, kind);
+      // A new hint may arrive at the exact budget boundary before the
+      // scheduling tick. It cannot consume the only eligible read while a
+      // full/runner reconciliation is already due.
+      if (budgetIntervalMs > 0) {
+        const timestamp = now();
+        if (!relayOnline || !fullReconciliationHealthy ||
+            timestamp - lastFullAttempt >= HYBRID_FULL_RECONCILE_MS) kind = "all";
+        else if (timestamp - lastRunnerAttempt >= minIntervalMs)
+          kind = mergeKinds(kind, "runners");
+      }
     }
     if (!force && !recoveryDue) {
       if (now() < cooldownUntil) return;
@@ -329,6 +368,10 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     if (recoveryDue) {
       cooldownUntil = 0;
       budgetIntervalMs = 0;
+    }
+    if (now() >= cooldownUntil) {
+      if (kind === "all" || kind === deferredAutomaticKind) deferredAutomaticKind = null;
+      if (kind === "all" || kind === "tasks") trailingRelayTasks = false;
     }
     busy = true;
     onRefreshState(kind, true);
@@ -537,6 +580,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         const next = rerunKind;
         rerunKind = null;
         void refresh(true, next);
+      } else {
+        drainAutomatic();
       }
     }
   }
@@ -584,7 +629,6 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   // Native Hybrid receives only scope-checked, credential-free reconciliation
   // triggers. Never accept a run conclusion or invoke local Git operations.
   const lastRelay = { tasks: -Infinity, all: -Infinity };
-  let trailingRelayTasks = false;
   event?.listen?.("repoticker-relay-reconcile", evt => {
     const kind = evt?.payload?.kind;
     if (kind !== "tasks" && kind !== "all") return;
@@ -602,19 +646,20 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   // for CI tasks, and always perform a full REST recovery at least every
   // 15 minutes. Frequent task hints cannot advance either safety clock.
   schedule(() => {
-    if (!relayOnline || !fullReconciliationHealthy ||
-        now() - lastFullAttempt >= HYBRID_FULL_RECONCILE_MS) {
+    const timestamp = now();
+    const fullDue = !relayOnline || !fullReconciliationHealthy ||
+      timestamp - lastFullAttempt >= HYBRID_FULL_RECONCILE_MS;
+    const runnerDue = !fullDue && timestamp - lastRunnerAttempt >= minIntervalMs;
+    if (trailingRelayTasks && timestamp - lastRelay.tasks >= RELAY_HINT_BURST_MS) {
       trailingRelayTasks = false;
-      void refresh(false, "all");
-    } else if (now() - lastRunnerAttempt >= minIntervalMs) {
-      void refresh(false, "runners");
-    } else if (trailingRelayTasks &&
-        now() - lastRelay.tasks >= RELAY_HINT_BURST_MS &&
-        now() >= cooldownUntil) {
-      trailingRelayTasks = false;
-      lastRelay.tasks = now();
-      void refresh(true, "tasks", true);
+      lastRelay.tasks = timestamp;
+      deferAutomatic("tasks");
     }
+    // A due runner read and a retained task hint must not compete for the
+    // same provider-budget interval. Reconcile both in one authoritative read.
+    if (drainAutomatic(fullDue ? "all" : runnerDue ? "runners" : null)) return;
+    if (fullDue) void refresh(false, "all", true);
+    else if (runnerDue) void refresh(false, "runners", true);
   }, REFRESH_MS);
   event?.listen?.("repoticker-card-shown", () => { void refresh(); });
   void refresh(true);

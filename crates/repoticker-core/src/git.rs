@@ -884,6 +884,9 @@ fn git_operation_in_progress(repo: &Path) -> Result<bool, GitError> {
         "rebase-merge",
         "rebase-apply",
         "sequencer",
+        "BISECT_START",
+        "BISECT_LOG",
+        "BISECT_HEAD",
     ]
     .iter()
     .any(|marker| git_dir.join(marker).exists()))

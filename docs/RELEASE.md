@@ -54,8 +54,13 @@ for one day, including verified files when a distro transaction fails. Existing 
 APT and current public manifest remain unchanged until separate acceptance.
 
 The next authorized forward release uses common public manifest schema 2 with
-exact existing DEB, AppImage and NSIS installer descriptors, including size and
-SHA-256. Legacy pointer admission remains read-only during transition; never
+exact DEB, AppImage, verified DEB-derived TAR.GZ and RPM, and NSIS installer
+descriptors, including size and SHA-256. The tag release must derive the two
+additional Linux formats from the same validated DEB, verify native RPM
+transactions before its aggregate gate, and transfer all exact names and
+checksums. The publisher admits the full forward inventory and reads back every
+immutable file before changing the pointer; historic schema 1 and schema 2
+without these formats remain read-only, never rewritten at the same version. Legacy pointer admission remains read-only during transition; never
 rewrite accepted same-version metadata. WinGet admission reads both existing
 and new schemas and checks the exact installer descriptor; no store submission
 is enabled by this source migration. TAR.GZ and RPM remain candidates only.

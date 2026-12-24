@@ -16,6 +16,11 @@
       <div id="repo-menu" class="repo-menu" role="menu" aria-label="Repository actions" hidden></div>
     </section>
 
+    <section id="actions-drawer" class="drawer actions-drawer" aria-labelledby="actions-title" hidden>
+      <header class="details-header"><h2 id="actions-title">Actions details</h2><button id="close-actions" type="button">Close</button></header>
+      <div id="actions-list" class="rows" tabindex="0"></div>
+    </section>
+
     <div id="notice" role="status" aria-live="polite" hidden></div>
 
     <div class="status-strip" aria-label="GitHub Actions and runners">
@@ -30,7 +35,7 @@
         <span id="tasks-running" class="metric-online">—</span><span class="metric-divider">/</span>
         <span id="tasks-queued" class="metric-queued">—</span>
       </button>
-      <span class="quota-anchor status-hover" tabindex="0" aria-label="GitHub-hosted free allowances" aria-expanded="false" data-open="false">
+      <span class="quota-anchor status-hover" tabindex="0" role="button" aria-controls="actions-drawer" aria-label="Actions details · GitHub-hosted free allowances" aria-expanded="false" aria-pressed="false" data-open="false">
         <span aria-hidden="true">ⓘ</span>
       </span>
     </div>

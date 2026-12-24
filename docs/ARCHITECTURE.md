@@ -32,6 +32,28 @@ from queued and running in the existing task hover, with unknown on incomplete
 coverage. No new account permissions, endpoint family, external service,
 independent polling loop or persistent monitoring data.
 
+### Actions detail drawer
+
+The compact information control also opens a keyboard-accessible detail
+drawer in the existing main WebView; pending hover transitions close before
+opening the drawer. Regular popup expansion remains within the available
+monitor work area when bottom anchoring would move content off-screen.
+The billing hover and independent
+metric refresh actions remain unchanged. The collector uses the same scoped
+job pages and retains bounded job metadata from verified repository/run
+requests. Only display fields (name, workflow, branch, start time, unique
+active step, runner name and required labels) are projected. Derive job
+links from validated repository/run/job IDs, not provider URLs; use the
+existing native GitHub Actions link allowlist. Keep detail data in the
+authorized main view, not the shared hover cache, and clear it immediately
+on scope or authorization changes. Preserve independent runner/job coverage
+and verification times; mark incomplete and stale results explicitly, never
+assert an unknown assignment, queue position or scheduling cause. Elapsed
+time is measured at the checked snapshot; hosted labels are a classification
+hint, not proof of scheduling. Bound display rows and explicitly report
+truncation. There is no new network route, write permission, window capability,
+background poll, storage, or diagnostic payload.
+
 ## Relay authorization scope
 
 The operator's `ALLOWED_REPOSITORIES` secret accepts exact GitHub

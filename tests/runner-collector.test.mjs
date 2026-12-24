@@ -296,7 +296,7 @@ test("Mode B: tasks-only refresh cannot display another organization's runner st
   assert.equal(next.coverage.jobs, true);
   assert.equal(next.counts.queued, 0);
   assert.equal(next.checkedAtTasks, "2026-11-01T00:00:00Z");
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 5);
 });
 
 test("Mode B: changed repository selection cannot inherit previous task counts", async () => {
@@ -446,7 +446,7 @@ test("Mode B: organization and repository name limits align with native GitHub A
   });
   assert.equal(good.coverage.jobs, true);
   assert.equal(good.counts.queued, 0);
-  assert.equal(requests, 3);
+  assert.equal(requests, 6);
   for (const invalid of [
     { org: "a".repeat(101), repositories: ["org/repo"] },
     { org: 123, repositories: ["123/repo"] },
@@ -459,3 +459,45 @@ test("Mode B: organization and repository name limits align with native GitHub A
     assert.equal(called, 0);
   }
 });
+
+for (const status of ["requested", "waiting", "pending"]) {
+  test(`Given${status}Workflow_WhenCollected_ThenWaitingJobIsCountedOnce`, async () => {
+    const requested = [];
+    const result = await collectRunnerState({
+      org: "org", repositories: ["org/first"], now: config.now,
+      get: async path => {
+        requested.push(path);
+        const url = new URL(path, "https://api.github.com");
+        if (url.pathname.endsWith("/actions/runners")) return { runners: [] };
+        if (url.pathname.endsWith("/actions/runs")) return { workflow_runs:
+          [status, "in_progress"].includes(url.searchParams.get("status")) ? [{ id: 8 }] : [] };
+        if (url.pathname.endsWith("/8/jobs")) return { jobs: [{ id: 9, status, runner_id: null, labels: ["ubuntu-latest"] }] };
+        throw Error("Unexpected request");
+      },
+    });
+    assert.equal(result.coverage.jobs, true);
+    assert.equal(result.counts.waiting, 1);
+    assert.equal(result.counts.running, 0);
+    assert.equal(result.counts.queued, 0);
+    assert.equal(result.waitingJobs[0].id, 9);
+    assert.equal(requested.filter(path => path.includes("/8/jobs?")).length, 1);
+    assert.equal(requested.filter(path => path.includes("/actions/runs?")).length, 5);
+  });
+  for (const failure of ["GitHub API permission denied.", "GitHub API rate limited."]) {
+    test(`Given${status}WorkflowQueryFailure_WhenCollected_ThenJobCoverageIsUnknown`, async () => {
+      const result = await collectRunnerState({
+        org: "org", repositories: ["org/first"], now: config.now,
+        get: async path => {
+          if (path.includes(`status=${status}&`)) throw Error(failure);
+          return mockGithub(path);
+        },
+      });
+      assert.equal(result.coverage.runners, true);
+      assert.equal(result.counts.busy, 1);
+      assert.equal(result.coverage.jobs, false);
+      assert.equal(result.counts.waiting, null);
+      assert.equal(result.checkedAtTasks, null);
+      assert.equal(result.errors[0].reason, failure.includes("rate limited") ? "rate_limited" : "permission_denied");
+    });
+  }
+}

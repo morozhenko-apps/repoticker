@@ -51,7 +51,8 @@ const ru = Object.freeze({
   "Retry after": "Повтор не ранее",
   "Unknown": "Неизвестно",
   "Running": "Выполняется",
-  "Queued": "В очереди"
+  "Queued": "В очереди",
+  "Waiting": "Ожидают"
 });
 
 export const surfaceLocale = cardLocale;

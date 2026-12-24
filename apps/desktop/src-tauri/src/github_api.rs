@@ -169,7 +169,15 @@ fn valid_path(requested: &str) -> bool {
                         .is_ok_and(|n| (1..=PAGE_CAP).contains(&n)) => {}
             "status"
                 if route == 3
-                    && (value == "queued" || value == "in_progress" || value == "completed") => {}
+                    && matches!(
+                        value.as_ref(),
+                        "queued"
+                            | "in_progress"
+                            | "requested"
+                            | "waiting"
+                            | "pending"
+                            | "completed"
+                    ) => {}
             "filter" if route == 4 && value == "latest" => {}
             "year"
                 if route == 5
@@ -499,6 +507,9 @@ mod tests {
             "/user/installations/123/repositories?per_page=100&page=2",
             "/orgs/team-apps/actions/runners?per_page=100&page=1",
             "/repos/team-apps/tool/actions/runs?status=queued&per_page=100&page=1",
+            "/repos/team-apps/tool/actions/runs?status=requested&per_page=100&page=1",
+            "/repos/team-apps/tool/actions/runs?status=waiting&per_page=100&page=1",
+            "/repos/team-apps/tool/actions/runs?status=pending&per_page=100&page=1",
             "/repos/team-apps/tool/actions/runs?status=completed&per_page=100&page=1",
             "/repos/team-apps/tool/actions/runs/123/jobs?filter=latest&per_page=100&page=1",
         ] {

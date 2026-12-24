@@ -155,6 +155,7 @@ fn project_summary(input: &Value) -> Result<Value, String> {
                 "offline",
                 "running",
                 "queued",
+                "waiting",
                 "runningGitHubHosted",
             ],
             count,
@@ -287,7 +288,7 @@ mod tests {
     fn nested_extras_are_discarded_and_needed_display_fields_survive() {
         let cache = MonitorCache::default();
         let value = json!({
-            "counts": { "running": 2, "queued": 1, "example_canary": "discard" },
+            "counts": { "running": 2, "queued": 1, "waiting": 3, "example_canary": "discard" },
             "coverage": { "jobs": true, "runners": true, "extra": ["discard"] },
             "scope": { "organization": "fixture", "repositories": ["fixture/a"] },
             "runners": [{ "id": 7, "name": "Fixture", "extra": "discard" }],
@@ -299,7 +300,7 @@ mod tests {
         });
         cache.replace(true, Some(value), None).unwrap();
         let expected = json!({
-            "counts": { "running": 2, "queued": 1 },
+            "counts": { "running": 2, "queued": 1, "waiting": 3 },
             "coverage": { "jobs": true, "runners": true },
             "scope": { "organization": "fixture" },
             "runners": [{ "id": 7, "name": "Fixture" }],

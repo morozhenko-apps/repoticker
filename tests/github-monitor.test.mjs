@@ -32,8 +32,8 @@ test("single available GitHub App installation is selected automatically", async
   assert.equal(result.reason, null);
   assert.equal(REFRESH_MS, 60_000);
   assert.equal(monitorRefreshDelay(10), 120_000);
-  assert.equal(monitorRefreshDelay(40), 180_000);
-  assert.equal(monitorRefreshDelay(100), 420_000);
+  assert.equal(monitorRefreshDelay(40), 420_000);
+  assert.equal(monitorRefreshDelay(100), 1_020_000);
   assert.ok(paths.some(path => path.includes("/repositories?")));
 });
 

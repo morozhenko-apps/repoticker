@@ -1,22 +1,22 @@
 import { collectRecentCompleted, createCiFailureTracker } from "./ci-failure-events.mjs";
 import { markCiStatusesStale, projectLatestCiStatuses } from "./ci-status.mjs";
-import { collectRunnerState } from "./runner-collector.mjs";
+import { collectRunnerState, UNFINISHED_RUN_STATUSES } from "./runner-collector.mjs";
 import { listAvailableInstallations } from "./github-installations.mjs";
 export { listAvailableInstallations } from "./github-installations.mjs";
 import { githubFailureReason, githubFailureMessage, mostImportantGithubFailure } from "./github-errors.mjs";
 
 // Existing job classification is reused; bearer tokens remain in native Rust.
-// Adaptive 2-7 minute refresh avoids excessive REST usage across many repos.
+// Adaptive refresh avoids excessive REST usage across many repos.
 export const REFRESH_MS = 60_000;
 // Webhooks are advisory and GitHub does not automatically redeliver failures.
 // Even while connected, reconcile full authoritative CI state periodically.
 export const HYBRID_FULL_RECONCILE_MS = 15 * 60_000;
 const RELAY_HINT_BURST_MS = 15_000;
 export function monitorRefreshDelay(repositoryCount) {
-  // Each repo requires two run-list queries; a larger portfolio must
+  // Each repo requires one query per unfinished run status; a larger portfolio must
   // refresh less often to respect GitHub App user-token API limits.
   const count = Number.isSafeInteger(repositoryCount) ? repositoryCount : 100;
-  return 60_000 * Math.max(2, Math.ceil(Math.max(1, count) / 15));
+  return 60_000 * Math.max(2, Math.ceil(Math.max(1, count) * UNFINISHED_RUN_STATUSES.length / 30));
 }
 const INSTALL_PAGE_LIMIT = 10;
 const ACCOUNT_NAME = /^[a-zA-Z0-9_.-]{1,100}$/;

@@ -127,5 +127,26 @@ test("unavailable runner inventory does not synthesize an unnamed runner", () =>
     counts: {}, runners: [{ id: 1, name: null }], runningJobs: [] };
   const section = buildHoverDetails(state, "tasks", true).sections[0];
   assert.deepEqual(section.runnerLabelKinds, []);
-  assert.deepEqual(section.rows, [["Self-hosted", "—"], ["GitHub-hosted", "—"]]);
+  assert.deepEqual(section.rows, [["Self-hosted", "—"], ["Waiting", "—"], ["GitHub-hosted", "—"]]);
+});
+
+test("GivenWaitingJobs_WhenTaskHoverBuilt_ThenSeparateCountIsCoverageAware", () => {
+  for (const [coverage, expected] of [[true, "3"], [false, "—"]]) {
+    const state = { coverage: { runners: true, jobs: coverage }, counts: { waiting: 3, running: 1, queued: 2 }, runners: [], runningJobs: [] };
+    const details = buildHoverDetails(state, "tasks", true);
+    assert.deepEqual(details.sections[0].rows.find(([label]) => label === "Waiting"), ["Waiting", expected]);
+    assert.equal(details.status, coverage ? "Tasks · Running 1 / Queued 2" : "Tasks · Running — / Queued —");
+  }
+});
+
+test("GivenWaitingLabel_WhenLocalized_ThenEverySupportedLocaleHasOwnText", async () => {
+  const { LOCALE_ROSTER } = await import("../apps/desktop/ui/locale-catalog.mjs");
+  const { translateHoverDetails } = await import("../apps/desktop/ui/surface-i18n.mjs");
+  const details = { status: "Tasks · Running 1 / Queued 2", sections: [{ title: "", rows: [["Waiting", "1"], ["Waiting", "3"]], runnerLabelKinds: ["provider"] }] };
+  for (const {code} of LOCALE_ROSTER) {
+    const localized = translateHoverDetails(details, code);
+    assert.deepEqual(localized.sections[0].rows[0], ["Waiting", "1"]);
+    assert.equal(localized.sections[0].rows[1][1], "3");
+    assert.equal(localized.sections[0].rows[1][0] === "Waiting", code === "en", code);
+  }
 });

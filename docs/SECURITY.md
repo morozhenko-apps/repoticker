@@ -4,7 +4,7 @@ RepoTicker is a local-first Git utility with optional GitHub read-only monitorin
 
 ## Git safety
 
-The app inspects repositories under explicitly enrolled folders. Fetch must not modify checked-out files. Safe synchronization refuses uncertain states: local changes, missing upstream, diverged history, unfinished Git operations and unsafe remote conditions. This includes bisect sessions that retain the checked-out branch and clean files (such as no-checkout bisect); resolve their markers in the selected worktree and permit synchronization again only after Git clears them. It does not silently stash, rebase, reset, force-push or override hooks. Users remain responsible for their own backups and Git permissions.
+The app inspects repositories under explicitly enrolled folders. Git subprocesses resolve each selected checkout from its own repository metadata rather than inheriting repository-local environment overrides for another checkout, index, object database or command-local configuration. Normal user Git configuration and authentication remain available. Fetch must not modify checked-out files. Safe synchronization refuses uncertain states: local changes, missing upstream, diverged history, unfinished Git operations and unsafe remote conditions. This includes bisect sessions that retain the checked-out branch and clean files (such as no-checkout bisect); resolve their markers in the selected worktree and permit synchronization again only after Git clears them. It does not silently stash, rebase, reset, force-push or override hooks. Users remain responsible for their own backups and Git permissions.
 
 ## Credentials and provider data
 

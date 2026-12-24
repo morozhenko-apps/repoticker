@@ -71,6 +71,28 @@ fn is_git_process_startup_failure(error: &GitError) -> bool {
     }
 }
 
+// Git documents these as repository-local environment variables (`git rev-parse
+// --local-env-vars`). An explicit enrolled path, not the caller's repository
+// context (for example a Git hook), must determine the checkout and metadata.
+// Keep normal user/system Git configuration and authentication environment.
+const REPOSITORY_LOCAL_GIT_ENV: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+];
+
 fn git_command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
@@ -78,6 +100,9 @@ fn git_command(repo: &Path, args: &[&str]) -> Command {
         .arg(repo)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0");
+    for key in REPOSITORY_LOCAL_GIT_ENV {
+        command.env_remove(key);
+    }
     configure_background_child(&mut command);
     command
 }
@@ -2162,5 +2187,37 @@ mod owned_git_process_tests {
         assert_eq!(output.status.code(), Some(7));
         assert_eq!(output.stdout, b"output");
         assert_eq!(output.stderr, b"notice");
+    }
+}
+
+#[cfg(test)]
+mod checkout_environment_tests {
+    use super::*;
+
+    #[test]
+    fn git_command_clears_documented_local_environment_without_clearing_authentication() {
+        let mut command = git_command(Path::new("."), &["rev-parse", "--local-env-vars"]);
+        let reported = command.output().expect("Git local environment inventory");
+        assert!(reported.status.success());
+        let reported = std::str::from_utf8(&reported.stdout).expect("Git local variable names");
+        assert!(!reported.trim().is_empty());
+        for name in reported.lines() {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == name && value.is_none()),
+                "repository-local Git variable must be cleared: {name}"
+            );
+        }
+        for name in [
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_SSH_COMMAND",
+            "SSH_AUTH_SOCK",
+            "GIT_ASKPASS",
+        ] {
+            assert!(!command.get_envs().any(|(key, _)| key == name),
+                "ordinary Git configuration or authentication environment must remain inherited: {name}");
+        }
     }
 }

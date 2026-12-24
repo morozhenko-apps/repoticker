@@ -15,6 +15,8 @@ async function getPages(get, pathForPage, key, maxPages) {
   const all = [];
   let expectedCount = null;
   let countConsistent = true;
+  const identities = new Set();
+  let identityConsistent = true;
   for (let page = 1; page <= maxPages; page++) {
     const payload = await get(pathForPage(page));
     if (!payload || !Array.isArray(payload[key]) ||
@@ -26,8 +28,16 @@ async function getPages(get, pathForPage, key, maxPages) {
       if (!Number.isSafeInteger(count) || count < 0 || (expectedCount !== null && expectedCount !== count)) countConsistent = false;
       else expectedCount = count;
     }
+    // Every listing has its own identity set: a run can legitimately move
+    // between different status queries, but a repeated ID within one listing
+    // may hide an omitted row even if the raw length matches total_count.
+    for (const item of payload[key]) {
+      const id = item?.id;
+      if (!Number.isSafeInteger(id) || id <= 0 || identities.has(id)) identityConsistent = false;
+      else identities.add(id);
+    }
     all.push(...payload[key]);
-    if (payload[key].length < PAGE_SIZE) return { items: all, complete: countConsistent && (expectedCount === null || expectedCount === all.length) };
+    if (payload[key].length < PAGE_SIZE) return { items: all, complete: countConsistent && identityConsistent && (expectedCount === null || expectedCount === all.length) };
   }
   return { items: all, complete: false };
 }

@@ -442,6 +442,64 @@ test("slow prior Monitor account response cannot overwrite newly selected accoun
   assert.equal(publications.at(-1).runnerState.counts.running, 2);
 });
 
+for (const transition of ["disconnect", "scope change"]) {
+  test(`Monitor stops old installation pagination after ${transition}`, async () => {
+    let connected = true;
+    let selected = "old";
+    let releaseFirst;
+    let firstStarted;
+    const started = new Promise(resolve => { firstStarted = resolve; });
+    const calls = [];
+    const publications = [];
+    const listeners = new Map();
+    const oldPage = { installations: Array.from({ length: 100 }, (_, i) =>
+      installation(i + 1, "old" + i)) };
+    startGithubMonitoring({
+      schedule: () => {},
+      event: { listen: (name, callback) => listeners.set(name, callback) },
+      invoke: async (name, args) => {
+        if (name === "github_auth_status") return { connected };
+        if (name === "get_monitor_selection") return {
+          github_monitor_org: selected, github_monitor_repositories: []
+        };
+        if (name === "github_monitor_publish") { publications.push(args); return; }
+        if (name === "relay_connection_status") return "offline";
+        if (name === "github_api_monitor_interval_seconds") return 0;
+        if (name === "github_api_get") {
+          calls.push(args.path);
+          if (calls.length === 1) {
+            firstStarted();
+            return new Promise(resolve => { releaseFirst = resolve; });
+          }
+          if (args.path === "/user/installations?per_page=100&page=1")
+            return { installations: [installation(101, "new")] };
+          if (args.path.startsWith("/user/installations/101/repositories?"))
+            return { repositories: [] };
+          return oldPage;
+        }
+        throw Error("Unexpected IPC " + name);
+      }
+    });
+    await started;
+    if (transition === "disconnect") {
+      connected = false;
+      listeners.get("repoticker-github-auth")({ payload: { status: "disconnected" } });
+    } else {
+      selected = "new";
+      listeners.get("repoticker-github-scope-changed")();
+    }
+    releaseFirst(oldPage);
+    await new Promise(resolve => setImmediate(resolve));
+    const first = "/user/installations?per_page=100&page=1";
+    assert.deepEqual(calls, transition === "disconnect" ? [first] : [
+      first, first, "/user/installations/101/repositories?per_page=100&page=1"
+    ]);
+    assert.equal(publications.at(-1).connected, transition !== "disconnect");
+    assert.equal(publications.at(-1).runnerState, null);
+    assert.ok(!publications.some(p => p.message?.includes("installation list incomplete")));
+  });
+}
+
 test("late failed collector cannot replace disconnected auth state", async () => {
   let connected = true;
   let release;

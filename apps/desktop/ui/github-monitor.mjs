@@ -252,7 +252,6 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   // Check the revision when each queued write executes: a delayed
   // old-account publication must not supersede a newer auth transition.
   let publicationTail = Promise.resolve();
-  const get = path => invoke("github_api_get", { path });
   function publish(connected, runnerState = null, message = null,
     revision = selectionRevision) {
     if (revision === selectionRevision && (!connected || runnerState === null)) {
@@ -341,6 +340,15 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     let authorized = false;
     const first = !hasPublishedResult;
     const revision = selectionRevision;
+    // The collector can paginate or schedule more jobs after a delayed REST
+    // response. Once the scope changes, neither that response nor further
+    // native requests belong to the current authorization.
+    const get = async path => {
+      if (revision !== selectionRevision) throw Error("Monitor scope changed.");
+      const response = await invoke("github_api_get", { path });
+      if (revision !== selectionRevision) throw Error("Monitor scope changed.");
+      return response;
+    };
     try {
       if (first) onStage("monitor.auth_start");
       const auth = await invoke("github_auth_status");

@@ -54,6 +54,12 @@ hint, not proof of scheduling. Bound display rows and explicitly report
 truncation. There is no new network route, write permission, window capability,
 background poll, storage, or diagnostic payload.
 
+Both Monitor and Settings reject a repository inventory page with a missing
+or non-string projected repository identity. Such a page cannot prove an
+empty or exhaustive scope, even when other rows match an explicit selection.
+Continue filtering unsupported string identities and never request an
+unverified repository.
+
 Settings installation and repository pagination belongs to its current
 authorization/owner generation. Once that generation is invalidated,
 discard the in-flight response and stop before requesting another page.

@@ -115,6 +115,73 @@ test("same run in both active statuses has only one jobs query", async () => {
   assert.equal(snapshot.counts.running, 1);
 });
 
+test("GivenDuplicateRunWithinOneStatusPage_WhenCollected_ThenTaskCoverageIsIncomplete", async () => {
+  let jobReads = 0;
+  const result = await collectRunnerState({
+    org: "example", repositories: ["example/project"], now: config.now,
+    get: async path => {
+      const url = new URL(path, "https://api.github.com");
+      if (url.pathname.endsWith("/actions/runners")) return { runners: [], total_count: 0 };
+      if (url.pathname.endsWith("/actions/runs")) return url.searchParams.get("status") === "queued"
+        ? { workflow_runs: [{ id: 8 }, { id: 8 }], total_count: 2 }
+        : { workflow_runs: [], total_count: 0 };
+      jobReads++;
+      return { jobs: [{ id: 88, status: "queued", runner_id: null, labels: ["ubuntu-latest"] }], total_count: 1 };
+    },
+  });
+  assert.equal(jobReads, 1);
+  assert.equal(result.coverage.runners, true);
+  assert.equal(result.coverage.jobs, false);
+  assert.equal(result.counts.queued, null);
+  assert.equal(result.counts.queuedObserved, 1);
+  assert.equal(result.checkedAtTasks, null);
+  assert.deepEqual(result.errors, [{ scope: "example/project", reason: "incomplete" }]);
+});
+
+test("GivenRepeatedJobAcrossPages_WhenRawLengthMatchesProviderTotal_ThenNeverClaimsCompleteCount", async () => {
+  const jobs = Array.from({ length: 100 }, (_, i) => ({ id: 1000 + i, status: "queued", runner_id: null, labels: ["ubuntu-latest"] }));
+  let jobReads = 0;
+  const result = await collectRunnerState({
+    org: "example", repositories: ["example/project"], now: config.now,
+    get: async path => {
+      const url = new URL(path, "https://api.github.com");
+      if (url.pathname.endsWith("/actions/runners")) return { runners: [], total_count: 0 };
+      if (url.pathname.endsWith("/actions/runs")) return url.searchParams.get("status") === "queued"
+        ? { workflow_runs: [{ id: 8 }], total_count: 1 }
+        : { workflow_runs: [], total_count: 0 };
+      jobReads++;
+      return { jobs: url.searchParams.get("page") === "1" ? jobs : [jobs[0]], total_count: 101 };
+    },
+  });
+  assert.equal(jobReads, 2);
+  assert.equal(result.coverage.runners, true);
+  assert.equal(result.coverage.jobs, false);
+  assert.equal(result.counts.queued, null);
+  assert.equal(result.counts.queuedObserved, 100);
+  assert.equal(result.checkedAtTasks, null);
+  assert.deepEqual(result.errors, [{ scope: "example/project", reason: "incomplete" }]);
+});
+
+test("GivenSameRunInDifferentStatusQueries_WhenCollected_ThenLegitimateTransitionRemainsDeduplicated", async () => {
+  let jobReads = 0;
+  const result = await collectRunnerState({
+    org: "example", repositories: ["example/project"], now: config.now,
+    get: async path => {
+      const url = new URL(path, "https://api.github.com");
+      if (url.pathname.endsWith("/actions/runners")) return { runners: [], total_count: 0 };
+      if (url.pathname.endsWith("/actions/runs")) return ["queued", "in_progress"].includes(url.searchParams.get("status"))
+        ? { workflow_runs: [{ id: 8 }], total_count: 1 }
+        : { workflow_runs: [], total_count: 0 };
+      jobReads++;
+      return { jobs: [{ id: 88, status: "in_progress", runner_id: null, labels: ["ubuntu-latest"] }], total_count: 1 };
+    },
+  });
+  assert.equal(jobReads, 1);
+  assert.equal(result.coverage.jobs, true);
+  assert.equal(result.counts.running, 1);
+  assert.deepEqual(result.errors, []);
+});
+
 test("rate-limited repo preserves independent runner inventory without leaking source text", async () => {
   const snapshot = await collectRunnerState({
     ...config,

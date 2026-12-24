@@ -22,7 +22,10 @@ Settings separates the GitHub credential from the selected monitoring installati
 The existing authorized account/repository collector queries every documented
 nonterminal workflow-run status (queued, in_progress, requested, waiting,
 pending) on the same read-only repository endpoint. Deduplicate run IDs
-across transitions before fetching their latest jobs. Count jobs, not runs;
+across separate status queries before fetching their latest jobs. Repeated or
+invalid identities within a single paginated listing invalidate completeness,
+even when the raw row count matches the provider total; retain observed rows
+without reporting authoritative totals. Count jobs, not runs;
 never invent jobs for a run that has not exposed them. If a status query or
 bounded page is incomplete, job coverage remains unknown without erasing
 independent runner inventory. Increase both existing request-budget estimates

@@ -17,6 +17,21 @@ GitHub Device Flow, token handling, HTTPS requests, response validation, permiss
 Settings separates the GitHub credential from the selected monitoring installation. A complete one-account installation inventory may initialize an absent monitoring scope automatically only for a previously authenticated session; an in-progress new Device Flow remains provisional until Settings OK so Cancel can revoke its new credential. Existing matching scopes are never rewritten on open. Multiple or incomplete inventories cannot be treated as proof of a unique account; an explicit scope change remains a draft until OK. Account data and Disconnect occupy one row; avoid duplicate authorized-status fields. Late inventory responses and failed account writes must not fabricate an active monitoring scope.
 
 
+### Unfinished Actions coverage
+
+The existing authorized account/repository collector queries every documented
+nonterminal workflow-run status (queued, in_progress, requested, waiting,
+pending) on the same read-only repository endpoint. Deduplicate run IDs
+across transitions before fetching their latest jobs. Count jobs, not runs;
+never invent jobs for a run that has not exposed them. If a status query or
+bounded page is incomplete, job coverage remains unknown without erasing
+independent runner inventory. Increase both existing request-budget estimates
+for the additional status filters; keep the same global concurrency limit,
+ETag cache, backoff and Hybrid reconciliation. Display waiting jobs separately
+from queued and running in the existing task hover, with unknown on incomplete
+coverage. No new account permissions, endpoint family, external service,
+independent polling loop or persistent monitoring data.
+
 ## Relay authorization scope
 
 The operator's `ALLOWED_REPOSITORIES` secret accepts exact GitHub

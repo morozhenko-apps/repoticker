@@ -203,6 +203,22 @@ export async function collectRunnerState({
     }
     return { repository, jobs, details, truncated, complete, reason };
   }) : [];
+  // Every run is fetched once; a job ID can belong to only one
+  // listing. Do not let identical summary rows hide contradictory
+  // ownership across runs or repositories. Keep the observed deduplication
+  // in the summary, but invalidate completeness for each affected scope.
+  const jobOwners = new Map();
+  for (const result of results) {
+    for (const job of result.jobs) {
+      const id = job?.id;
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      const previous = jobOwners.get(id);
+      if (previous) {
+        previous.complete = false;
+        result.complete = false;
+      } else jobOwners.set(id, result);
+    }
+  }
   for (const result of results) {
     if (!result.complete) errors.push({
       scope: result.repository, reason: result.reason ?? "incomplete",

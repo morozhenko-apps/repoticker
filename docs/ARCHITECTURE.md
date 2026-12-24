@@ -35,7 +35,10 @@ independent polling loop or persistent monitoring data.
 ### Actions detail drawer
 
 The compact information control also opens a keyboard-accessible detail
-drawer in the existing main WebView; the billing hover and independent
+drawer in the existing main WebView; pending hover transitions close before
+opening the drawer. Regular popup expansion remains within the available
+monitor work area when bottom anchoring would move content off-screen.
+The billing hover and independent
 metric refresh actions remain unchanged. The collector uses the same scoped
 job pages and retains bounded job metadata from verified repository/run
 requests. Only display fields (name, workflow, branch, start time, unique

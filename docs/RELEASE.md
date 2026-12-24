@@ -12,7 +12,7 @@ The distribution contains a Linux DEB package, Linux AppImage and Windows NSIS i
 
 ## Native AppStream metadata
 
-The next candidate includes one upstream `com.morozhenko.repoticker.metainfo.xml` for native software-center discovery. Keep the existing application ID, `repoticker.desktop`, executable and truthful tray-led interaction. Validate the component offline, include identical metadata in DEB/AppImage and propagate its exact bytes and mode into the derived archive, RPM and eligible channel recipes. The previous published package and hash remain unchanged; compatibility checks for previously frozen artifacts continue to admit their exact historical inventory. Do not enable a new store or reinterpret the package format as a Flathub submission.
+The next candidate includes one upstream `com.morozhenko.repoticker.metainfo.xml` for native software-center discovery. Keep the existing application ID, `repoticker.desktop`, executable and truthful tray-led interaction. The release version bump must also add its truthful AppStream release entry. Validate the component offline, include identical metadata in DEB/AppImage and propagate its exact bytes and mode into the derived archive, RPM and eligible channel recipes. The previous published package and hash remain unchanged; compatibility checks for previously frozen artifacts continue to admit their exact historical inventory. Do not enable a new store or reinterpret the package format as a Flathub submission.
 
 ## Linux archive candidate
 

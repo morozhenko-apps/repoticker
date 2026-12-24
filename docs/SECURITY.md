@@ -57,6 +57,13 @@ network, provider or filesystem error strings into stderr. Redaction must not
 change the action's return value, cancellation behavior, user-visible error
 state or safe fallback path.
 
+Settings command failures use a finite exact-match allowlist of public
+error labels or a localized operation-specific fallback. Unexpected native
+error bodies are not copied into the WebView, retained localized state or
+diagnostics. Preserve failed-operation draft/retry behavior, and report
+cleanup verification failure explicitly rather than claiming success.
+
+
 For implementation admission, check all native warning call sites for
 variable error interpolation and guard unintended debug branches.
 Use focused contract tests for these invariants and one applicable final

@@ -1,4 +1,5 @@
 import { summarizeRunnerState } from "./runner-state.mjs";
+import { projectJobDetails, MAX_JOB_DETAILS } from "./actions-details.mjs";
 import { githubFailureReason } from "./github-errors.mjs";
 
 /** Read-only GitHub REST collection. Auth stays inside the injected native
@@ -12,12 +13,21 @@ const NAME = /^[a-zA-Z0-9_.-]{1,100}$/;
 
 async function getPages(get, pathForPage, key, maxPages) {
   const all = [];
+  let expectedCount = null;
+  let countConsistent = true;
   for (let page = 1; page <= maxPages; page++) {
     const payload = await get(pathForPage(page));
     if (!payload || !Array.isArray(payload[key]) ||
         payload[key].length > PAGE_SIZE) throw Error("Unexpected GitHub API response");
+    // Native projects total_count explicitly. A missing/malformed provider
+    // count or a change during pagination must not create authoritative zero.
+    if (Object.hasOwn(payload, "total_count")) {
+      const count = payload.total_count;
+      if (!Number.isSafeInteger(count) || count < 0 || (expectedCount !== null && expectedCount !== count)) countConsistent = false;
+      else expectedCount = count;
+    }
     all.push(...payload[key]);
-    if (payload[key].length < PAGE_SIZE) return { items: all, complete: true };
+    if (payload[key].length < PAGE_SIZE) return { items: all, complete: countConsistent && (expectedCount === null || expectedCount === all.length) };
   }
   return { items: all, complete: false };
 }
@@ -132,6 +142,8 @@ export async function collectRunnerState({
 
   const results = needTasks ? await boundedMap(selectedRepos, concurrency, async repository => {
     const jobs = [];
+    const details = [];
+    let truncated = false;
     let complete = true;
     let reason = null;
     try {
@@ -151,21 +163,35 @@ export async function collectRunnerState({
       }
       const selectedIds = [...runIds].slice(0, maxActiveRunsPerRepo);
       if (runIds.size > maxActiveRunsPerRepo) complete = false;
-      const pages = await boundedMap(selectedIds, concurrency, runId => getPages(
+      const pages = await boundedMap(selectedIds, concurrency, async runId => ({ runId, page: await getPages(
         limitedGet,
         number => "/repos/" + repository + "/actions/runs/" + runId +
           "/jobs?filter=latest&per_page=100&page=" + number,
         "jobs", maxJobPages
-      ));
-      for (const page of pages) {
+      ) }));
+      for (const { runId, page } of pages) {
         if (!page.complete) complete = false;
-        jobs.push(...page.items);
+        for (const job of page.items) {
+          if (job?.detail?.run_id != null && job.detail.run_id !== runId) {
+            complete = false;
+            continue;
+          }
+          if (job && typeof job === "object" && !Array.isArray(job)) {
+            const { detail, html_url, ...summaryJob } = job;
+            jobs.push(summaryJob);
+            if (job.status !== "completed") {
+              const projected = projectJobDetails(job, repository, runId);
+              if (projected && details.length < MAX_JOB_DETAILS) details.push(projected);
+              else if (projected) truncated = true;
+            }
+          } else jobs.push(job);
+        }
       }
     } catch (error) {
       complete = false;
       reason = githubFailureReason(error);
     }
-    return { repository, jobs, complete, reason };
+    return { repository, jobs, details, truncated, complete, reason };
   }) : [];
   for (const result of results) {
     if (!result.complete) errors.push({
@@ -187,8 +213,11 @@ export async function collectRunnerState({
       : priorTaskState?.coverage?.jobs === true,
     checkedAt,
   });
+  const availableDetails = needTasks ? results.flatMap(item => item.details) : (priorTaskState?.detailJobs ?? []);
   return {
     ...summary,
+    detailJobs: availableDetails.slice(0, MAX_JOB_DETAILS),
+    detailJobsTruncated: needTasks ? availableDetails.length > MAX_JOB_DETAILS || results.some(item => item.truncated) : priorTaskState?.detailJobsTruncated === true,
     scope: { organization: org, repositories: selectedRepos },
     errors,
     checkedAtRunners: needRunners

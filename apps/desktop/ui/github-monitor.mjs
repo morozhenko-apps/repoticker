@@ -144,6 +144,8 @@ export function mergeMetricGroup(previous, next, kind) {
     runningJobs: runners ? previous.runningJobs : next.runningJobs,
     queuedJobs: runners ? previous.queuedJobs : next.queuedJobs,
     waitingJobs: runners ? previous.waitingJobs : next.waitingJobs,
+    detailJobs: runners ? previous.detailJobs : next.detailJobs,
+    detailJobsTruncated: runners ? previous.detailJobsTruncated : next.detailJobsTruncated,
     runningByLane: runners ? previous.runningByLane : next.runningByLane,
     queuedByLane: runners ? previous.queuedByLane : next.queuedByLane,
     counts: { ...next.counts },
@@ -169,6 +171,8 @@ export function invalidateMetricGroup(previous, kind) {
     clone.runningJobs = [];
     clone.queuedJobs = [];
     clone.waitingJobs = [];
+    clone.detailJobs = [];
+    clone.detailJobsTruncated = false;
     clone.coverage.jobs = false;
     clone.coverage.queue = false;
     clone.coverage.running = false;
@@ -220,7 +224,7 @@ export function retainMonitorPresentation(previous, next, kind, reason) {
 
 export function startGithubMonitoring({ invoke, event, onError = () => {},
   collect = collectForAccount, schedule = setInterval, onStage = () => {},
-  onRefreshState = () => {}, onCiStatus = null, now = () => Date.now() }) {
+  onRefreshState = () => {}, onCiStatus = null, onDetailPresentation = () => {}, now = () => Date.now() }) {
   let busy = false;
   let rerunKind = null;
   let lastState = null;
@@ -251,9 +255,20 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   const get = path => invoke("github_api_get", { path });
   function publish(connected, runnerState = null, message = null,
     revision = selectionRevision) {
+    if (revision === selectionRevision && (!connected || runnerState === null)) {
+      onDetailPresentation(null, message);
+    }
     const write = publicationTail.catch(() => {}).then(() => {
       if (revision !== selectionRevision) return;
-      return invoke("github_monitor_publish", { connected, runnerState, message });
+      // Detail metadata belongs only to the main WebView; the native cache
+      // is shared with the detached usage hover. Never pass it through IPC.
+      let summary = runnerState;
+      if (runnerState) {
+        const { detailJobs, detailJobsTruncated, ...rest } = runnerState;
+        summary = rest;
+      }
+      return Promise.resolve(invoke("github_monitor_publish", { connected, runnerState: summary, message }))
+        .then(() => { if (revision === selectionRevision) onDetailPresentation(connected ? runnerState : null, message); });
     });
     publicationTail = write;
     return write;
@@ -272,6 +287,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     showCiStatuses(null);
     lastPresented = null;
     selectionRevision++;
+    onDetailPresentation(null, message);
     budgetIntervalMs = 0;
     minIntervalMs = monitorRefreshDelay(100);
     fullReconciliationHealthy = false;

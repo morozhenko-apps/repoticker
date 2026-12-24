@@ -54,6 +54,15 @@ hint, not proof of scheduling. Bound display rows and explicitly report
 truncation. There is no new network route, write permission, window capability,
 background poll, storage, or diagnostic payload.
 
+The detached monitor popup invalidates its old snapshot and pending billing
+generation immediately on authorization/scope changes or failed monitor
+reads. No old hover selection or late billing response may restore the
+unverified presentation. Recover a lost snapshot only through the current
+lightweight native account scope and status reads. Missing or rejected
+required event subscriptions leave the popup unavailable until a new
+WebView initializes; do not convert monitoring failure to disconnected or
+zero usage.
+
 ## Relay authorization scope
 
 The operator's `ALLOWED_REPOSITORIES` secret accepts exact GitHub

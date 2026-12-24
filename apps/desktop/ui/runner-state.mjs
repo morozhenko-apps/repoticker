@@ -24,10 +24,18 @@ export function runnerLabelCompatible(jobLabels, runnerLabels) {
     requested.every(item => available.includes(item)));
 }
 
-// Only standard GitHub-hosted labels. Arbitrary custom labels and runner
-// group names cannot safely prove a job is GitHub-hosted.
+// Exact standard workflow labels listed for public and private repositories:
+// https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+// Custom names and unknown future images are not evidence of a hosted lane.
+const STANDARD_HOSTED_LABELS = new Set([
+  "ubuntu-slim", "ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04",
+  "ubuntu-22.04-arm", "ubuntu-24.04-arm", "ubuntu-26.04-arm",
+  "windows-latest", "windows-2022", "windows-2025", "windows-2025-vs2026",
+  "windows-11-arm", "windows-11-vs2026-arm",
+  "macos-latest", "macos-15", "macos-26", "macos-15-intel", "macos-26-intel", "xcode-27",
+]);
 export function isStandardGitHubHostedLabel(value) {
-  return /^(?:ubuntu|windows|macos)-(?:latest|slim|[\da-z][\da-z.]*)(?:-[\w.-]+)?$/.test(label(value));
+  return STANDARD_HOSTED_LABELS.has(label(value));
 }
 
 /** GitHub-hosted runner instances are ephemeral; the org runner inventory

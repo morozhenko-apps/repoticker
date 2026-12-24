@@ -635,6 +635,37 @@ fn all_git_operation_markers_resolve_under_absolute_git_dir_in_linked_worktree()
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn uncertain_git_operation_marker_blocks_safe_sync_without_following_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    for target in ["missing-marker-target", "BISECT_LOG"] {
+        let f = Fixture::new();
+        f.push_more();
+        git::fetch(&f.local).expect("fetch");
+        let before = run(&f.local, &["rev-parse", "HEAD"]);
+        let admin = PathBuf::from(run(&f.local, &["rev-parse", "--absolute-git-dir"]));
+        let marker = admin.join("BISECT_LOG");
+        symlink(target, &marker).expect("uncertain marker");
+        assert_eq!(
+            git::inspect(&f.local).expect("inspection").decision,
+            SyncDecision::GitOperationInProgress
+        );
+        assert_eq!(
+            git::safe_sync(&f.local).expect("safe sync"),
+            git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+        );
+        assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), before);
+        assert!(fs::symlink_metadata(&marker).is_ok());
+        fs::remove_file(marker).expect("remove marker");
+        assert_eq!(
+            git::inspect(&f.local).expect("inspection").decision,
+            SyncDecision::FastForward { commits: 1 }
+        );
+    }
+}
+
 #[test]
 fn custom_ignored_child_folders_affect_only_implicit_shallow_discovery() {
     let f = Fixture::new();

@@ -902,7 +902,7 @@ fn git_operation_in_progress(repo: &Path) -> Result<bool, GitError> {
     if !git_dir.is_absolute() {
         return Err(GitError("Unexpected relative Git admin directory".into()));
     }
-    Ok([
+    for marker in [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
@@ -912,9 +912,16 @@ fn git_operation_in_progress(repo: &Path) -> Result<bool, GitError> {
         "BISECT_START",
         "BISECT_LOG",
         "BISECT_HEAD",
-    ]
-    .iter()
-    .any(|marker| git_dir.join(marker).exists()))
+    ] {
+        // The entry itself is evidence, even when a symlink target is
+        // missing. Only a definite absence can permit synchronization.
+        match fs::symlink_metadata(git_dir.join(marker)) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(GitError("Cannot inspect Git operation markers".into())),
+        }
+    }
+    Ok(false)
 }
 
 /// Translate supported GitHub origin remotes into a canonical browser URL.

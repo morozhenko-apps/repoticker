@@ -100,6 +100,7 @@ let billingState = null;
 let billingScope = null;
 let billingFetch = null;
 let billingVersion = 0;
+let subscriptionsAvailable = true;
 function invalidateBilling() {
   billingVersion++;
   billingCache.clear();
@@ -110,6 +111,9 @@ const billingCache = createBillingCache({
   get: path => invoke("github_api_get", { path }),
 });
 function statusUnavailable(message) {
+  currentSnapshot = null;
+  billingScope = null;
+  invalidateBilling();
   paint({ connected: false, status: "Status unavailable", message, sections: [] });
 }
 /** Respect explicit Settings selection; auto-selected installation lives
@@ -154,6 +158,7 @@ function scheduleBilling(snapshot) {
   });
 }
 async function refresh() {
+  if (!subscriptionsAvailable) return;
   const id = ++refreshId;
   const startLocaleRevision = localeRevision;
   try {
@@ -194,6 +199,8 @@ async function refresh() {
 // A manual Runners/Tasks refresh changes only the native monitor cache.
 // The popup must not trigger full local Git inspection to display it.
 async function refreshMonitorOnly() {
+  if (!subscriptionsAvailable) return;
+  if (!currentSnapshot) return refresh();
   const id = ++refreshId;
   try {
     const remote = await invoke("github_monitor_snapshot");
@@ -231,10 +238,16 @@ async function refreshLocale() {
   if (revision === localeRevision) setLocale(language);
 }
 
+function subscriptionUnavailable(message) {
+  subscriptionsAvailable = false;
+  refreshId++;
+  statusUnavailable(message);
+}
 function subscribe(eventName, handler = refresh) {
+  if (!subscriptionsAvailable) return;
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen !== "function") {
-    statusUnavailable("GitHub Actions updates are unavailable in this window.");
+    subscriptionUnavailable("GitHub Actions updates are unavailable in this window.");
     return;
   }
   void Promise.resolve()
@@ -242,14 +255,13 @@ function subscribe(eventName, handler = refresh) {
     .catch(() => {
       // Failed event permissions must never be displayed as a missing
       // GitHub authorization.
-      refreshId++;
-      statusUnavailable("GitHub Actions updates cannot be subscribed to.");
+      subscriptionUnavailable("GitHub Actions updates cannot be subscribed to.");
     });
 }
 // The Rust command both stores the selected kind and explicitly evaluates
 // this callback in the relocated WebView. The event is a secondary path.
 function applyHoverKind(kind) {
-  if (!isHoverKind(kind)) return;
+  if (!subscriptionsAvailable || !isHoverKind(kind)) return;
   if (activeKind === kind && currentSnapshot) return;
   activeKind = kind;
   if (currentSnapshot) {
@@ -262,13 +274,19 @@ function applyHoverKind(kind) {
 window.__repotickerSetHoverKind = applyHoverKind;
 
 async function onUsageShown() {
+  if (!subscriptionsAvailable) return;
   // An older queued event must never repaint a newer hover selection.
   try { applyHoverKind(await invoke("get_usage_popup_kind")); }
   catch { /* Failed reconciliation is not fabricated as billing data. */ }
 }
 subscribe("repoticker-usage-shown", onUsageShown);
 subscribe("repoticker-monitor-updated", refreshMonitorOnly);
-subscribe("repoticker-github-auth", () => { invalidateBilling(); void refresh(); });
-subscribe("repoticker-github-scope-changed", () => { invalidateBilling(); void refresh(); });
+function refreshIdentity() {
+  if (!subscriptionsAvailable) return;
+  statusUnavailable("Checking connection...");
+  void refresh();
+}
+subscribe("repoticker-github-auth", refreshIdentity);
+subscribe("repoticker-github-scope-changed", refreshIdentity);
 subscribe("repoticker-config-changed", refreshLocale);
 void refresh();

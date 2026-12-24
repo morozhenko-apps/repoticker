@@ -50,7 +50,12 @@ on scope or authorization changes. Preserve independent runner/job coverage
 and verification times; mark incomplete and stale results explicitly, never
 assert an unknown assignment, queue position or scheduling cause. Elapsed
 time is measured at the checked snapshot; hosted labels are a classification
-hint, not proof of scheduling. Bound display rows and explicitly report
+hint, not proof of scheduling. Recognize only exact standard labels documented
+by [GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+not arbitrary runner names that resemble an OS image. Maintain the bounded
+label catalog with provider documentation; known self-hosted runner identity
+or an explicit self-hosted label takes precedence, and all other labels remain
+unclassified. Bound display rows and explicitly report
 truncation. There is no new network route, write permission, window capability,
 background poll, storage, or diagnostic payload.
 

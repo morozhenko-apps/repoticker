@@ -568,3 +568,28 @@ for (const status of ["requested", "waiting", "pending"]) {
     });
   }
 }
+
+test("GivenIdenticalJobIdsInDistinctRunScopes_WhenCollected_ThenCoverageIsUnknown", async () => {
+  for (const repositories of [["example/project"], ["example/project", "example/other"]]) {
+    const result = await collectRunnerState({
+      org: "example", repositories, now: config.now,
+      get: async path => {
+        const url = new URL(path, "https://api.github.com");
+        if (url.pathname.endsWith("/actions/runners")) return { runners: [], total_count: 0 };
+        if (url.pathname.endsWith("/actions/runs")) {
+          const ids = repositories.length === 1 ? [8, 9] : [url.pathname.includes("/other/") ? 9 : 8];
+          return url.searchParams.get("status") === "queued"
+            ? { workflow_runs: ids.map(id => ({ id })), total_count: ids.length }
+            : { workflow_runs: [], total_count: 0 };
+        }
+        return { jobs: [{ id: 88, status: "queued", runner_id: null, labels: ["ubuntu-latest"] }], total_count: 1 };
+      },
+    });
+    assert.equal(result.coverage.runners, true);
+    assert.equal(result.coverage.jobs, false);
+    assert.equal(result.counts.queued, null);
+    assert.equal(result.counts.queuedObserved, 1);
+    assert.equal(result.checkedAtTasks, null);
+    assert.deepEqual(result.errors, repositories.map(scope => ({ scope, reason: "incomplete" })));
+  }
+});

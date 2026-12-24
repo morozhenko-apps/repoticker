@@ -11,11 +11,13 @@ import subprocess
 import tarfile
 import tempfile
 
-from linux_package_conformance import read_deb_payload, verify_tauri_payload
+from linux_package_conformance import appstream_path, read_deb_payload, verify_appstream, verify_tauri_payload
 
-from release_assets import SEMVER, digest
+from release_assets import METADATA_SOURCE, SEMVER, digest
 
+METADATA = appstream_path("RepoTicker")
 PAYLOAD = {
+    METADATA: 0o644,
     "usr/bin/repoticker": 0o755,
     "usr/share/applications/repoticker.desktop": 0o644,
     "usr/share/icons/hicolor/256x256/apps/repoticker.png": 0o644,
@@ -60,6 +62,9 @@ def read_payload(deb: Path) -> dict[str, bytes]:
     verify_tauri_payload(files, executable="usr/bin/repoticker", plugin="usr/lib/repoticker/gstreamer-1.0/libgsttauriasset.so",
                          desktop="usr/share/applications/repoticker.desktop", icon="usr/share/icons/hicolor/256x256/apps/repoticker.png",
                          product="RepoTicker", binary="repoticker")
+    verify_appstream(files[METADATA], "RepoTicker")
+    if files[METADATA] != METADATA_SOURCE.read_bytes():
+        raise ValueError("DEB AppStream metadata differs from reviewed source")
     return files
 
 

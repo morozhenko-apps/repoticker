@@ -94,7 +94,15 @@
       "deb": {
         "depends": [
           "libgtk-layer-shell0"
-        ]
+        ],
+        "files": {
+          "/usr/share/metainfo/com.morozhenko.repoticker.metainfo.xml": "metainfo/com.morozhenko.repoticker.metainfo.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/com.morozhenko.repoticker.metainfo.xml": "metainfo/com.morozhenko.repoticker.metainfo.xml"
+        }
       }
     },
     "windows": {

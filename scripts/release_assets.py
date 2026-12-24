@@ -7,7 +7,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import stat
 import tempfile
+from xml.etree import ElementTree
+
+from linux_package_conformance import appstream_path, verify_appimage_metadata, verify_appstream
+
+METADATA_PATH = appstream_path("RepoTicker")
+METADATA_SOURCE = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/metainfo/com.morozhenko.repoticker.metainfo.xml"
 
 TYPES = {
     "linux": [".deb", ".AppImage"],
@@ -58,6 +65,14 @@ def collect(source, target, platform, version):
     if target.exists() and any(target.iterdir()):
         raise ValueError("Refusing non-empty output directory")
     results = []
+    metadata = None
+    if platform == "linux":
+        metadata = METADATA_SOURCE.read_bytes()
+        verify_appstream(metadata, "RepoTicker")
+        releases = ElementTree.fromstring(metadata).findall("releases/release")
+        if not releases or releases[0].get("version") != version:
+            raise ValueError("AppStream release version differs from candidate")
+        subprocess.run(["appstreamcli", "validate", "--no-net", "--strict", "--pedantic", str(METADATA_SOURCE)], check=True)
     for ext in TYPES[platform]:
         choices = [
             p for p in source.rglob("*") if p.is_file() and not p.is_symlink()
@@ -92,11 +107,17 @@ def collect(source, target, platform, version):
                 desktop = launcher.read_text(encoding="utf-8").splitlines()
                 if "Name=RepoTicker" not in desktop:
                     raise ValueError("DEB desktop launcher lost RepoTicker branding")
+                asset = root / METADATA_PATH
+                if (not asset.is_file() or asset.is_symlink() or stat.S_IMODE(asset.stat().st_mode) != 0o644
+                        or asset.read_bytes() != metadata):
+                    raise ValueError("DEB metadata differs from reviewed source")
                 commands = [line.removeprefix("Exec=").strip() for line in desktop
                             if line.startswith("Exec=")]
                 if len(commands) != 1 or commands[0].split(" ", 1)[0] not in (
                         "repoticker", "/usr/bin/repoticker"):
                     raise ValueError("DEB desktop launcher points to wrong executable")
+        if ext == ".AppImage":
+            verify_appimage_metadata(file, "RepoTicker", metadata)
         target.mkdir(parents=True, exist_ok=True)
         dest = target / canonical(version, platform, ext)
         shutil.copyfile(file, dest)

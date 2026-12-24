@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from linux_package_conformance import verify_archive_members, verify_cpio_members
+from linux_package_conformance import add_appstream_spec, verify_archive_members, verify_cpio_members
 
 from linux_archive import LAUNCHER, PAYLOAD, archive_readme, read_payload, verify_input
 from release_assets import digest
@@ -99,7 +99,9 @@ def build(deb: Path, archive: Path, version: str, output: Path, project: Path) -
         # RPM 6 may use an absolute rpmuncompress path; support a relocated toolset.
         if helper := shutil.which("rpmuncompress"):
             command.extend(["--define", f"__rpmuncompress {helper}"])
-        command.append(str(project / "packaging/rpm/repoticker.spec"))
+        spec = work / "repoticker.spec"
+        spec.write_text(add_appstream_spec((project / "packaging/rpm/repoticker.spec").read_text(encoding="utf-8"), "RepoTicker"), encoding="utf-8")
+        command.append(str(spec))
         subprocess.run(command, env=env, check=True)
         rpm = work / "RPMS/x86_64" / dest.name
         if not rpm.is_file() or rpm.is_symlink() or not 0 < rpm.stat().st_size <= 350 * 1024 * 1024:

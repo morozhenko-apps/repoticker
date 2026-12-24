@@ -140,6 +140,139 @@ fn fetch_only_changes_remote_refs_and_safe_pull_fast_forwards() {
     );
 }
 
+// Subprocess isolation avoids mutating the process-wide environment of parallel tests.
+fn verify_checkout_environment(test_name: &str, variable: &str) {
+    if let Some(checkout) = std::env::var_os("REPOTICKER_TEST_CHECKOUT") {
+        let checkout = PathBuf::from(checkout);
+        assert_eq!(
+            git::inspect(&checkout).unwrap().decision,
+            SyncDecision::UpToDate
+        );
+        assert_eq!(
+            git::fetch(&checkout).unwrap(),
+            git::OperationOutcome::Fetched
+        );
+        assert_eq!(
+            git::inspect(&checkout).unwrap().decision,
+            SyncDecision::FastForward { commits: 1 }
+        );
+        return;
+    }
+
+    let selected = Fixture::new();
+    let other = Fixture::new();
+    selected.push_more();
+    fs::write(other.seed.join("tracked.txt"), "different remote history\n").unwrap();
+    run(&other.seed, &["add", "tracked.txt"]);
+    run(&other.seed, &["commit", "-m", "different remote update"]);
+    run(&other.seed, &["push", "origin", "dev"]);
+    // The alternate index deliberately differs from the selected working tree.
+    fs::write(
+        other.local.join("other-only.txt"),
+        "synthetic staged change\n",
+    )
+    .unwrap();
+    run(&other.local, &["add", "other-only.txt"]);
+    let selected_head = run(&selected.local, &["rev-parse", "HEAD"]);
+    let selected_tip = run(&selected.seed, &["rev-parse", "HEAD"]);
+    let other_head = run(&other.local, &["rev-parse", "HEAD"]);
+    let other_tracking = run(&other.local, &["rev-parse", "refs/remotes/origin/dev"]);
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", test_name, "--nocapture"])
+        .env("REPOTICKER_TEST_CHECKOUT", &selected.local);
+    match variable {
+        "GIT_DIR" | "GIT_COMMON_DIR" => {
+            child.env(variable, other.local.join(".git"));
+        }
+        "GIT_WORK_TREE" => {
+            child.env(variable, &other.local);
+        }
+        "GIT_INDEX_FILE" => {
+            child.env(variable, other.local.join(".git/index"));
+        }
+        "GIT_OBJECT_DIRECTORY" => {
+            child.env(variable, other.local.join(".git/objects"));
+        }
+        "GIT_CONFIG_COUNT" => {
+            child.env("GIT_CONFIG_COUNT", "invalid");
+        }
+        _ => panic!("unknown fixture override"),
+    }
+    let output = child.output().expect("isolated regression subprocess");
+    assert!(
+        output.status.success(),
+        "{variable}: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(run(&selected.local, &["rev-parse", "HEAD"]), selected_head);
+    assert_eq!(
+        run(&selected.local, &["rev-parse", "refs/remotes/origin/dev"]),
+        selected_tip
+    );
+    assert_eq!(
+        git::inspect(&selected.local).unwrap().decision,
+        SyncDecision::FastForward { commits: 1 }
+    );
+    assert_eq!(run(&other.local, &["rev-parse", "HEAD"]), other_head);
+    assert_eq!(
+        run(&other.local, &["rev-parse", "refs/remotes/origin/dev"]),
+        other_tracking
+    );
+    assert_eq!(
+        run(&other.local, &["status", "--porcelain"]),
+        "A  other-only.txt"
+    );
+}
+
+#[test]
+fn inherited_git_dir_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_git_dir_cannot_redirect_enrolled_checkout",
+        "GIT_DIR",
+    );
+}
+
+#[test]
+fn inherited_common_dir_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_common_dir_cannot_redirect_enrolled_checkout",
+        "GIT_COMMON_DIR",
+    );
+}
+
+#[test]
+fn inherited_work_tree_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_work_tree_cannot_redirect_enrolled_checkout",
+        "GIT_WORK_TREE",
+    );
+}
+
+#[test]
+fn inherited_index_file_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_index_file_cannot_redirect_enrolled_checkout",
+        "GIT_INDEX_FILE",
+    );
+}
+
+#[test]
+fn inherited_object_directory_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_object_directory_cannot_redirect_enrolled_checkout",
+        "GIT_OBJECT_DIRECTORY",
+    );
+}
+
+#[test]
+fn inherited_config_count_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_config_count_cannot_redirect_enrolled_checkout",
+        "GIT_CONFIG_COUNT",
+    );
+}
+
 #[test]
 fn untracked_and_dirty_files_skip_without_stashing() {
     let f = Fixture::new();

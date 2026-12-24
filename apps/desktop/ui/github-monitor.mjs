@@ -35,8 +35,10 @@ export async function listInstalledRepositories(get, owner, installationId,
     if (!Array.isArray(payload?.repositories) ||
         payload.repositories.length > 100) throw Error("Invalid repository response");
     for (const repo of payload.repositories) {
-      const parts = typeof repo?.full_name === "string"
-        ? repo.full_name.split("/") : [];
+      // A malformed projected row is not evidence that the authorized
+      // inventory is empty or complete.
+      if (typeof repo?.full_name !== "string") throw Error("Invalid repository response");
+      const parts = repo.full_name.split("/");
       if (parts.length === 2 && validAccountName(parts[0]) &&
           validAccountName(parts[1]) &&
           parts[0].toLowerCase() === owner.toLowerCase() &&

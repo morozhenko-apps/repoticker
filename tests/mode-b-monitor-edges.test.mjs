@@ -96,6 +96,39 @@ test("Mode B installations: invalid response cannot masquerade as an empty autho
   );
 });
 
+const invalidRepositoryRows = [null, {}, { full_name: null }, { full_name: 17 },
+  { full_name: false }, { full_name: [] }, { full_name: {} }];
+
+for (const [index, invalid] of invalidRepositoryRows.entries()) {
+  for (const hasValid of [false, true]) {
+    for (const explicit of [false, true]) {
+      test(`Given malformed repository row ${index}, Monitor rejects the inventory (valid row: ${hasValid}, explicit scope: ${explicit})`, async () => {
+        let downstreamCalls = 0;
+        const get = async path => {
+          if (path.startsWith("/user/installations?")) return {
+            installations: [installation("team", 17)]
+          };
+          if (path.startsWith("/user/installations/17/repositories?"))
+            return { repositories: hasValid ? [{ full_name: "team/a" }, invalid] : [invalid] };
+          downstreamCalls++;
+          throw Error("Unexpected downstream REST call");
+        };
+        let collections = 0;
+        await assert.rejects(collectForAccount({
+          get, selected: "team", selectedRepositories: explicit ? ["team/a"] : [],
+          collect: async () => {
+            collections++;
+            return { counts: { running: 0, queued: 0 },
+              coverage: { jobs: true }, errors: [] };
+          }
+        }), /Invalid repository response/);
+        assert.equal(collections, 0);
+        assert.equal(downstreamCalls, 0);
+      });
+    }
+  }
+}
+
 test("Mode B account collection: invalid selection never reaches installed repository endpoint", async () => {
   for (const bad of [
     ["team/../escape"], ["elsewhere/secret"], ["team/a?token=hidden"],

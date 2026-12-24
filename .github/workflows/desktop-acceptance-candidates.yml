@@ -11,6 +11,7 @@ on:
       - 'crates/repoticker-core/Cargo.toml'
       - 'apps/desktop/src-tauri/Cargo.toml'
       - 'apps/desktop/src-tauri/tauri.conf.json'
+      - 'apps/desktop/src-tauri/metainfo/**'
       - 'scripts/release_version.py'
       - 'scripts/release_assets.py'
       - 'scripts/linux_archive.py'
@@ -69,7 +70,7 @@ jobs:
       - name: Install platform dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols rpm
+          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols rpm appstream squashfs-tools
       - name: Verify locked sources and install Tauri CLI
         run: |
           cargo metadata --locked --no-deps --format-version 1 > /dev/null

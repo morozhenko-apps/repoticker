@@ -14,7 +14,10 @@ import linux_archive as subject
 VERSION = "1.1.1"
 PREFIX = f"RepoTicker-{VERSION}-linux-x64"
 ELF64_AMD64 = b"\x7fELF\x02\x01" + b"\0" * 12 + b"\x3e\x00" + b"\0" * 44
+METADATA = "usr/share/metainfo/com.morozhenko.repoticker.metainfo.xml"
+METADATA_BYTES = (ROOT / "apps/desktop/src-tauri/metainfo/com.morozhenko.repoticker.metainfo.xml").read_bytes()
 PAYLOAD = {
+    METADATA: (METADATA_BYTES, 0o644),
     "usr/bin/repoticker": (ELF64_AMD64 + b"application", 0o755),
     "usr/share/applications/repoticker.desktop": (b"[Desktop Entry]\nName=RepoTicker\nExec=repoticker\nIcon=repoticker\n", 0o644),
     "usr/share/icons/hicolor/256x256/apps/repoticker.png": (b"\x89PNG\r\n\x1a\nfixture", 0o644),
@@ -61,6 +64,29 @@ class LinuxArchiveContract(unittest.TestCase):
         with self.assertRaises((ValueError, OSError)):
             self.build()
         self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_metadata_missing_or_changed_refused(self):
+        for name, value in (("missing", None), ("wrong-mode", (METADATA_BYTES, 0o755)),
+                            ("changed", (METADATA_BYTES.replace(b"RepoTicker keeps", b"RepoTicker shows"), 0o644))):
+            with self.subTest(name=name):
+                # Build a separate fixture for each mutation.
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    old_root, old_deb, old_side = self.root, self.deb, self.side
+                    self.root = root
+                    self.deb = root / old_deb.name
+                    self.side = root / old_side.name
+                    try:
+                        files = PAYLOAD.copy()
+                        if value is None:
+                            files.pop(METADATA)
+                        else:
+                            files[METADATA] = value
+                        self.package(files=files)
+                        with self.assertRaises(ValueError):
+                            subject.read_payload(self.deb)
+                    finally:
+                        self.root, self.deb, self.side = old_root, old_deb, old_side
 
     def test_exact_payload_and_deterministic_archive(self):
         self.package()

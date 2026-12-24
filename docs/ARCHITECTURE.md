@@ -61,6 +61,12 @@ A new owner cannot reuse an old installation identifier or tentative
 repository inventory. The active bounded page limits and persisted-draft
 semantics are unchanged.
 
+Each Monitor refresh uses the same generation boundary for every REST
+request, including inventory, active jobs and completed CI observations.
+An invalidated refresh may finish an already dispatched native request,
+but must discard its response and never dispatch a further REST request.
+The replacement refresh independently resolves the current authorization
+and scope. Existing global API cooldown and page limits remain unchanged.
 
 The detached monitor popup invalidates its old snapshot and pending billing
 generation immediately on authorization/scope changes or failed monitor

@@ -20,5 +20,9 @@ test("operation markers are checked with one per-worktree Git admin directory", 
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]) {
     assert.ok(region.includes('"' + marker + '"'), marker);
   }
-  assert.match(region, /git_dir\.join\(marker\)\.exists\(\)/);
+  assert.match(region, /fs::symlink_metadata\(git_dir\.join\(marker\)\)/);
+  assert.match(region, /Ok\(_\) => return Ok\(true\)/);
+  assert.match(region, /Err\(error\) if error\.kind\(\) == std::io::ErrorKind::NotFound/);
+  assert.match(region, /Err\(_\) => return Err\(GitError\(/);
+  assert.doesNotMatch(region, /\.exists\(\)/);
 });

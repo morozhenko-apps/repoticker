@@ -25,7 +25,7 @@ pending) on the same read-only repository endpoint. Deduplicate run IDs
 across separate status queries before fetching their latest jobs. Repeated or
 invalid identities within a single paginated listing invalidate completeness,
 even when the raw row count matches the provider total; retain observed rows
-without reporting authoritative totals. Count jobs, not runs;
+without reporting authoritative totals. The same job ID appearing in two job listings for different run or repository scopes also invalidates task completeness, even if its summary fields agree. An identical observed ID is not a second known job. Count jobs, not runs;
 never invent jobs for a run that has not exposed them. If a status query or
 bounded page is incomplete, job coverage remains unknown without erasing
 independent runner inventory. Increase both existing request-budget estimates

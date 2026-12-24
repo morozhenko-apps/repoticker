@@ -5,6 +5,9 @@ import { githubFailureReason } from "./github-errors.mjs";
  * transport get(path); this module never receives a token or makes a fetch.
  */
 const PAGE_SIZE = 100;
+export const UNFINISHED_RUN_STATUSES = Object.freeze([
+  "queued", "in_progress", "requested", "waiting", "pending"
+]);
 const NAME = /^[a-zA-Z0-9_.-]{1,100}$/;
 
 async function getPages(get, pathForPage, key, maxPages) {
@@ -133,7 +136,7 @@ export async function collectRunnerState({
     let reason = null;
     try {
       const runIds = new Set();
-      for (const status of ["queued", "in_progress"]) {
+      for (const status of UNFINISHED_RUN_STATUSES) {
         const page = await getPages(
           limitedGet,
           number => "/repos/" + repository + "/actions/runs?status=" + status +

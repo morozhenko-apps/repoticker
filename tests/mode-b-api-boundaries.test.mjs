@@ -230,7 +230,7 @@ test("batch 04: oversize queued runs cannot create authoritative zero jobs", asy
       if (path.includes("/actions/runners?")) return { runners: [] };
       if (path.includes("status=queued")) return { workflow_runs:
         Array.from({ length: 101 }, (_, i) => ({ id: i + 1 })) };
-      if (path.includes("status=in_progress")) return { workflow_runs: [] };
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return { workflow_runs: [] };
       throw Error("job endpoint must not be queried");
     }
   });
@@ -244,7 +244,7 @@ test("batch 04: oversize job page cannot inflate counts", async () => {
     get: async path => {
       if (path.includes("/actions/runners?")) return { runners: [] };
       if (path.includes("status=queued")) return { workflow_runs: [{ id: 9 }] };
-      if (path.includes("status=in_progress")) return { workflow_runs: [] };
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return { workflow_runs: [] };
       if (path.includes("/runs/9/jobs?")) return {
         jobs: Array.from({ length: 101 }, (_, i) => job(i + 1)) };
       throw Error("bad route");
@@ -261,7 +261,7 @@ test("batch 04: exactly 100 jobs followed by empty page produce correct queue", 
     get: async path => {
       if (path.includes("/actions/runners?")) return { runners: [] };
       if (path.includes("status=queued")) return { workflow_runs: [{ id: 9 }] };
-      if (path.includes("status=in_progress")) return { workflow_runs: [] };
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return { workflow_runs: [] };
       if (path.includes("/runs/9/jobs?")) return {
         jobs: ++pages === 1 ? Array.from({ length: 100 }, (_, i) => job(i + 1)) : []
       };
@@ -295,7 +295,7 @@ test("batch 04: provider failure text never escapes into public error", async ()
     get: async path => {
       if (path.includes("/actions/runners?")) return { runners: [] };
       if (path.includes("status=queued")) return { workflow_runs: [{ id: 1 }] };
-      if (path.includes("status=in_progress")) return { workflow_runs: [] };
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return { workflow_runs: [] };
       throw Error("Bearer NOT-A-REAL-SECRET");
     }
   });

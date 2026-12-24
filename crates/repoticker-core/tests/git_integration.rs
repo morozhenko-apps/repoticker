@@ -323,6 +323,141 @@ fn operation_markers_still_block_safe_pull_after_single_admin_dir_resolution() {
     );
 }
 
+fn bisect_commits(repo: &Path) {
+    for index in 1..=2 {
+        fs::write(
+            repo.join("tracked.txt"),
+            format!("bisect fixture {index}\n"),
+        )
+        .unwrap();
+        run(repo, &["add", "tracked.txt"]);
+        run(repo, &["commit", "-m", "bisect fixture"]);
+    }
+}
+
+#[test]
+fn no_checkout_bisect_blocks_ahead_sync_until_reset() {
+    let f = Fixture::new();
+    bisect_commits(&f.local);
+    let bare = f.base.join("remote.git");
+    let remote_before = run(&bare, &["rev-parse", "refs/heads/dev"]);
+    let head = run(&f.local, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+
+    run(
+        &f.local,
+        &["bisect", "start", "--no-checkout", "HEAD", "HEAD~2"],
+    );
+    assert_eq!(run(&f.local, &["symbolic-ref", "--short", "HEAD"]), "dev");
+    assert!(run(&f.local, &["status", "--porcelain"]).is_empty());
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::GitOperationInProgress
+    );
+    assert_eq!(
+        git::safe_sync(&f.local).unwrap(),
+        git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+    );
+    assert_eq!(run(&bare, &["rev-parse", "refs/heads/dev"]), remote_before);
+    assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), head);
+    run(&f.local, &["bisect", "reset"]);
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+}
+
+#[test]
+fn no_checkout_bisect_blocks_behind_sync_until_reset() {
+    let f = Fixture::new();
+    bisect_commits(&f.seed);
+    run(&f.seed, &["push", "origin", "dev"]);
+    git::fetch(&f.local).unwrap();
+    git::safe_pull(&f.local).unwrap();
+    let head = run(&f.local, &["rev-parse", "HEAD"]);
+    f.push_more();
+    git::fetch(&f.local).unwrap();
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::FastForward { commits: 1 }
+    );
+
+    run(
+        &f.local,
+        &["bisect", "start", "--no-checkout", "HEAD", "HEAD~2"],
+    );
+    assert_eq!(run(&f.local, &["symbolic-ref", "--short", "HEAD"]), "dev");
+    assert!(run(&f.local, &["status", "--porcelain"]).is_empty());
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::GitOperationInProgress
+    );
+    assert_eq!(
+        git::safe_sync(&f.local).unwrap(),
+        git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+    );
+    assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), head);
+    run(&f.local, &["bisect", "reset"]);
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::FastForward { commits: 1 }
+    );
+}
+
+#[test]
+fn no_checkout_bisect_is_scoped_to_linked_worktree() {
+    let f = Fixture::new();
+    let linked = f.base.join("linked-bisect-worktree");
+    run(
+        &f.local,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature/bisect",
+            linked.to_str().unwrap(),
+        ],
+    );
+    run(
+        &linked,
+        &["push", "--set-upstream", "origin", "feature/bisect"],
+    );
+    bisect_commits(&linked);
+    assert_eq!(
+        git::inspect(&linked).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+
+    run(
+        &linked,
+        &["bisect", "start", "--no-checkout", "HEAD", "HEAD~2"],
+    );
+    assert_eq!(
+        run(&linked, &["symbolic-ref", "--short", "HEAD"]),
+        "feature/bisect"
+    );
+    assert_eq!(
+        git::inspect(&linked).unwrap().decision,
+        SyncDecision::GitOperationInProgress
+    );
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::UpToDate
+    );
+    assert_eq!(
+        git::safe_sync(&linked).unwrap(),
+        git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+    );
+    run(&linked, &["bisect", "reset"]);
+    assert_eq!(
+        git::inspect(&linked).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+}
+
 #[test]
 fn all_git_operation_markers_resolve_under_absolute_git_dir_in_linked_worktree() {
     let f = Fixture::new();
@@ -348,6 +483,9 @@ fn all_git_operation_markers_resolve_under_absolute_git_dir_in_linked_worktree()
             "rebase-merge",
             "rebase-apply",
             "sequencer",
+            "BISECT_START",
+            "BISECT_LOG",
+            "BISECT_HEAD",
         ] {
             let expected = PathBuf::from(run(repo, &["rev-parse", "--git-path", marker]));
             let expected = if expected.is_absolute() {

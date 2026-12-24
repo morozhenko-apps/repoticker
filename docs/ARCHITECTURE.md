@@ -54,6 +54,14 @@ hint, not proof of scheduling. Bound display rows and explicitly report
 truncation. There is no new network route, write permission, window capability,
 background poll, storage, or diagnostic payload.
 
+Settings installation and repository pagination belongs to its current
+authorization/owner generation. Once that generation is invalidated,
+discard the in-flight response and stop before requesting another page.
+A new owner cannot reuse an old installation identifier or tentative
+repository inventory. The active bounded page limits and persisted-draft
+semantics are unchanged.
+
+
 The detached monitor popup invalidates its old snapshot and pending billing
 generation immediately on authorization/scope changes or failed monitor
 reads. No old hover selection or late billing response may restore the

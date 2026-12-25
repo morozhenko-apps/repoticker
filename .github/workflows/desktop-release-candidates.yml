@@ -33,7 +33,7 @@ jobs:
           cargo metadata --locked --format-version 1 --no-deps >/dev/null
           echo "version=$(echo "$RELEASE_TAG" | cut -c 2-)" >> "$GITHUB_OUTPUT"
   linux:
-    name: Linux amd64 DEB and AppImage
+    name: Linux amd64 DEB, AppImage, TAR.GZ and RPM
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 100
@@ -49,7 +49,7 @@ jobs:
       - name: Install platform dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols appstream squashfs-tools
+          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols rpm appstream squashfs-tools
       - name: Install Tauri CLI
         run: python3 scripts/install_tauri_cli.py
       - name: Build Linux distributions
@@ -60,9 +60,11 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           python3 scripts/release_assets.py collect --source target/release/bundle --target "$RUNNER_TEMP/linux" --platform linux --version "$VERSION"
+          python3 scripts/release_assets.py finalize-linux --target "$RUNNER_TEMP/linux" --version "$VERSION"
           cd "$RUNNER_TEMP/linux"
           sha256sum -c ./*.sha256
           cd "$GITHUB_WORKSPACE"
+          bash scripts/rpm_native_acceptance.sh repoticker "$VERSION" "$RUNNER_TEMP/linux"
           python3 scripts/release_manifest.py platform --root "$RUNNER_TEMP" --platform linux --version "$VERSION" --revision "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         id: transfer
@@ -73,6 +75,10 @@ jobs:
             ${{ runner.temp }}/linux/repoticker_${{ needs.validate.outputs.version }}_amd64.deb.sha256
             ${{ runner.temp }}/linux/RepoTicker-${{ needs.validate.outputs.version }}-linux-x64.AppImage
             ${{ runner.temp }}/linux/RepoTicker-${{ needs.validate.outputs.version }}-linux-x64.AppImage.sha256
+            ${{ runner.temp }}/linux/RepoTicker-${{ needs.validate.outputs.version }}-linux-x64.tar.gz
+            ${{ runner.temp }}/linux/RepoTicker-${{ needs.validate.outputs.version }}-linux-x64.tar.gz.sha256
+            ${{ runner.temp }}/linux/repoticker-${{ needs.validate.outputs.version }}-1.x86_64.rpm
+            ${{ runner.temp }}/linux/repoticker-${{ needs.validate.outputs.version }}-1.x86_64.rpm.sha256
             ${{ runner.temp }}/linux/part.json
           if-no-files-found: error
           retention-days: 1

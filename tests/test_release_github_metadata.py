@@ -16,6 +16,8 @@ BASE = "https://download.morozhenko.com/dist/RepoTicker/"
 BODY = (NOTES + "\n\n## Downloads\n\n"
         f"- [Linux DEB (amd64)]({BASE}linux/repoticker_1.2.3_amd64.deb) ([SHA-256]({BASE}linux/repoticker_1.2.3_amd64.deb.sha256))\n"
         f"- [Linux AppImage (x64)]({BASE}linux/RepoTicker-1.2.3-linux-x64.AppImage) ([SHA-256]({BASE}linux/RepoTicker-1.2.3-linux-x64.AppImage.sha256))\n"
+        f"- [Linux TAR.GZ (x64)]({BASE}linux/RepoTicker-1.2.3-linux-x64.tar.gz) ([SHA-256]({BASE}linux/RepoTicker-1.2.3-linux-x64.tar.gz.sha256))\n"
+        f"- [Linux RPM (x86_64)]({BASE}linux/repoticker-1.2.3-1.x86_64.rpm) ([SHA-256]({BASE}linux/repoticker-1.2.3-1.x86_64.rpm.sha256))\n"
         f"- [Windows installer (x64, unsigned)]({BASE}windows/RepoTicker-Setup-1.2.3-win-x64.exe) ([SHA-256]({BASE}windows/RepoTicker-Setup-1.2.3-win-x64.exe.sha256))\n\n"
         "Verify the SHA-256 checksum before installing. "
         "[Installation and updates](https://morozhenko.com/en/repoticker/).")

@@ -123,6 +123,30 @@ class ReleaseAssetsTest(unittest.TestCase):
                         a.collect(root, root / "out", "windows", invalid)
             self.assertFalse((root / "out").exists())
 
+    def test_forward_release_refuses_unsealed_or_tampered_initial_collection(self):
+        for variant in ("missing", "extra", "changed", "wrong-descriptor"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp); output = root / "out"; output.mkdir()
+                entries = []
+                for ext in a.BUNDLE_TYPES["linux"]:
+                    name = a.canonical("1.2.3", "linux", ext)
+                    path = output / name; path.write_bytes(b"fixture")
+                    sha = a.digest(path)
+                    path.with_name(name + ".sha256").write_text(f"{sha}  {name}\n")
+                    entries.append({"path": f"linux/{name}", "sha256": sha, "size": path.stat().st_size,
+                                    "contentType": a.MIMES[ext]})
+                part = {"platform": "linux", "version": "1.2.3", "files": entries}
+                deb = output / a.canonical("1.2.3", "linux", ".deb")
+                if variant == "missing": deb.unlink()
+                elif variant == "extra": (output / "unexpected").touch()
+                elif variant == "changed": deb.write_bytes(b"changed")
+                else: part["files"][0]["size"] += 1
+                (output / "part.json").write_text(json.dumps(part))
+                with self.assertRaises(ValueError):
+                    a.finalize_linux(output, "1.2.3", root)
+                self.assertFalse(any(output.glob("*.rpm")))
+                self.assertFalse(any(output.glob("*.tar.gz")))
+
     def test_merge_validates_all_platforms_and_bytes(self):
         with tempfile.TemporaryDirectory() as dir:
             root = Path(dir)

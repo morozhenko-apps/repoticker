@@ -31,7 +31,8 @@ class PublicationFixture(unittest.TestCase):
         self.bundle = root / "release"
         self.apt = root / "apt"
         names = {
-            "linux": ["repoticker_0.1.0_amd64.deb", "RepoTicker-0.1.0-linux-x64.AppImage"],
+            "linux": ["repoticker_0.1.0_amd64.deb", "RepoTicker-0.1.0-linux-x64.AppImage",
+                      "RepoTicker-0.1.0-linux-x64.tar.gz", "repoticker-0.1.0-1.x86_64.rpm"],
             "windows": ["RepoTicker-Setup-0.1.0-win-x64.exe"],
         }
         for platform, items in names.items():
@@ -129,7 +130,7 @@ class PublicationFixture(unittest.TestCase):
                                         "linux/InRelease"})
         self.assertEqual(sum(k.endswith(".deb") for k in immutable), 1)
         self.assertFalse(any(k.startswith(("apt/", "releases/")) for k in immutable))
-        self.assertEqual(len(platforms["repoticker-linux"]), 4)
+        self.assertEqual(len(platforms["repoticker-linux"]), 8)
         self.assertEqual(len(platforms["repoticker-windows"]), 2)
         for key in [*immutable, *mutable]:
             self.assertNotIn("OtherProduct", key)
@@ -314,8 +315,8 @@ class PublicationFixture(unittest.TestCase):
         self.assertIsNone(manifest["revision"])
         values = manifest["files"]
         self.assertEqual([(item["platform"],item["arch"],item["flavor"],item["format"]) for item in values],
-                         [("linux","x64","desktop","deb"),("linux","x64","desktop","appimage"),("windows","x64","desktop","nsis")])
-        self.assertEqual(len(values), 3)
+                         [("linux","x64","desktop","deb"),("linux","x64","desktop","appimage"),("windows","x64","desktop","nsis"),("linux","x64","desktop","tar.gz"),("linux","x64","desktop","rpm")])
+        self.assertEqual(len(values), 5)
         for item in values:
             self.assertIn(item["url"].removeprefix(release.BASE), immutable)
             self.assertEqual(item["sha256"],
@@ -324,6 +325,22 @@ class PublicationFixture(unittest.TestCase):
             self.assertNotIn("/releases/", item["url"])
         self.assertEqual(release.BUCKET, "app-dist")
         self.assertNotIn("latest.json", mutable)
+
+    def test_forward_optional_formats_never_rewrite_same_version_or_accept_partial_prior(self):
+        immutable, _, _ = self.planned()
+        full = release.latest_manifest(immutable, VERSION, COMMIT)
+        previous = json.loads(json.dumps(full))
+        previous["files"] = [item for item in previous["files"] if item["format"] not in {"tar.gz", "rpm"}]
+        with self.assertRaises(ValueError):
+            release.check_latest(json.dumps(previous).encode(), full)
+        # Prior schema v2 without optional types is admissible only as an older release.
+        previous_text = json.dumps(previous).replace(VERSION, "0.0.9")
+        self.assertFalse(release.check_latest(previous_text.encode(), full))
+        partial = json.loads(previous_text)
+        optional = next(item for item in full["files"] if item["format"] == "tar.gz")
+        partial["files"].append(json.loads(json.dumps(optional).replace(VERSION, "0.0.9")))
+        with self.assertRaises(ValueError):
+            release.check_latest(json.dumps(partial).encode(), full)
 
     def offline_publication(self, fail_latest=False, fail_at=None,
                             inject_latest=False, compete_pointer=False, client=None,
@@ -544,7 +561,7 @@ class PublicationFixture(unittest.TestCase):
         self.assertEqual(seen[-2], "linux/InRelease")
         self.assertEqual(sum(k.endswith(".deb") for k in client.objects), 1)
         self.assertTrue(all(k.startswith(release.PREFIX) for k in client.objects))
-        self.assertEqual(len(client.objects), 11)
+        self.assertEqual(len(client.objects), 15)
         self.assertEqual([key for _, key, _ in client.writes][-1],
                          release.PREFIX + "latest.json")
         data = json.loads(destination.read_text(encoding="utf8"))

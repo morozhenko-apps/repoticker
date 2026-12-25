@@ -90,6 +90,7 @@ def release_body(version, notes):
         raise ValueError("Invalid version")
     links = []
     labels = {".deb": "Linux DEB (amd64)", ".AppImage": "Linux AppImage (x64)",
+              ".tar.gz": "Linux TAR.GZ (x64)", ".rpm": "Linux RPM (x86_64)",
               ".exe": "Windows installer (x64, unsigned)"}
     for platform in ("linux", "windows"):
         for ext in TYPES[platform]:

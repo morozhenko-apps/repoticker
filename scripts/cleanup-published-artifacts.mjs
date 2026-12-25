@@ -46,7 +46,11 @@ export function validateR2Receipt(receipt) {
       "linux/repoticker_" + version + "_amd64.deb",
       "linux/repoticker_" + version + "_amd64.deb.sha256",
       "linux/RepoTicker-" + version + "-linux-x64.AppImage",
-      "linux/RepoTicker-" + version + "-linux-x64.AppImage.sha256"
+      "linux/RepoTicker-" + version + "-linux-x64.AppImage.sha256",
+      "linux/RepoTicker-" + version + "-linux-x64.tar.gz",
+      "linux/RepoTicker-" + version + "-linux-x64.tar.gz.sha256",
+      "linux/repoticker-" + version + "-1.x86_64.rpm",
+      "linux/repoticker-" + version + "-1.x86_64.rpm.sha256"
     ],
     "repoticker-windows": [
       "windows/RepoTicker-Setup-" + version + "-win-x64.exe",

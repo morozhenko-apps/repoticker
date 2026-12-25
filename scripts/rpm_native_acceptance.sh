@@ -2,7 +2,7 @@
 # Disposable native package-manager test. Never install on the build host.
 set -Eeuo pipefail
 
-FEDORA='quay.io/fedora/fedora@sha256:836290ceb325c2ae577b5c0a7535c42c15bbcbb4b9719d49100ce48cfebb3109'
+FEDORA='quay.io/fedora/fedora@sha256:4de6843a213aa8533d273f1de00ab7e71bec7d33c6481b810d63fc07efd3ca83'
 TUMBLEWEED='registry.opensuse.org/opensuse/tumbleweed@sha256:9cef4b7221f2858a39e1196ed1569870205c29822bd8fc75b7ef41128b399fb4'
 
 refuse() { printf 'RPM acceptance refused: %s\n' "$1" >&2; exit 1; }
@@ -102,7 +102,10 @@ if [[ ${1:-} == --inside ]]; then
   exit
 fi
 
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_REF:-} == refs/heads/dev ]] || refuse 'GitHub-hosted dev candidate job only'
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || refuse 'GitHub-hosted dev candidate or exact tagged release job only'
+[[ ${GITHUB_REF:-} == refs/heads/dev || ( ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REF:-} == "refs/tags/v${2:-}" &&
+      ${GITHUB_WORKFLOW_REF:-} == "morozhenko-apps/repoticker/.github/workflows/desktop-release-candidates.yml@${GITHUB_REF:-}" ) ]] ||
+  refuse 'GitHub-hosted dev candidate or exact tagged release job only'
 [[ $# == 3 ]] || refuse 'expected package, version and candidate directory'
 package=$1 version=$2 directory=$3
 product_paths "$package"

@@ -8,10 +8,12 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import release_assets as a
+import release_version as rv
 
 
 class NativeMetadataBundleTests(unittest.TestCase):
-    def fixture(self, root, *, deb_meta=None, image_meta=None, version="1.1.1"):
+    def fixture(self, root, *, deb_meta=None, image_meta=None, version=None):
+        version = version or rv.versions()
         source = root / "source"; source.mkdir()
         package = root / "package"; (package / "DEBIAN").mkdir(parents=True)
         (package / "DEBIAN/control").write_text(
@@ -44,9 +46,9 @@ class NativeMetadataBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = self.fixture(root, deb_meta=metadata, image_meta=metadata)
-            a.collect(source, root / "out", "linux", "1.1.1")
+            a.collect(source, root / "out", "linux", rv.versions())
             for ext in (".deb", ".AppImage"):
-                name = a.canonical("1.1.1", "linux", ext)
+                name = a.canonical(rv.versions(), "linux", ext)
                 self.assertEqual((root / "out" / name).read_bytes(), (source / name).read_bytes())
 
     def test_given_missing_or_changed_metadata_when_collecting_then_refuse(self):
@@ -57,14 +59,14 @@ class NativeMetadataBundleTests(unittest.TestCase):
                 root = Path(temp)
                 source = self.fixture(root, deb_meta=deb_meta, image_meta=image_meta)
                 with self.assertRaises(ValueError):
-                    a.collect(source, root / "out", "linux", "1.1.1")
+                    a.collect(source, root / "out", "linux", rv.versions())
                 self.assertFalse((root / "out/part.json").exists())
 
     def test_given_release_version_drift_when_collecting_then_refuse_before_bundle(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with self.assertRaisesRegex(ValueError, "AppStream release version"):
-                a.collect(root, root / "out", "linux", "1.1.2")
+                a.collect(root, root / "out", "linux", "0.0.0")
             self.assertFalse((root / "out").exists())
 
 

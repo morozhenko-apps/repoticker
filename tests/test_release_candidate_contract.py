@@ -1,5 +1,7 @@
 """Guard v1.0.0 candidate version and unpublished artifact provenance."""
 import pathlib
+import json
+import xml.etree.ElementTree as ET
 import sys
 import tomllib
 import unittest
@@ -19,6 +21,16 @@ class ReleaseCandidateContract(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
                 self.assertEqual(matches[0]["version"], version)
         self.assertGreaterEqual(int(version.split(".")[0]), 1)
+
+    def test_release_notes_and_latest_appstream_match_workspace_version(self):
+        version = release_version.versions()
+        notes = json.loads((ROOT / "release/notes.json").read_text())
+        metadata = ROOT / "apps/desktop/src-tauri/metainfo/com.morozhenko.repoticker.metainfo.xml"
+        releases = ET.parse(metadata).findall("releases/release")
+        self.assertEqual(notes["version"], version)
+        self.assertTrue(releases)
+        self.assertEqual(releases[0].get("version"), version)
+        self.assertEqual(len([r for r in releases if r.get("version") == version]), 1)
 
     def test_candidate_linux_and_windows_collect_current_workspace_version(self):
         workflow = (ROOT / ".github/workflows/desktop-acceptance-candidates.yml").read_text()

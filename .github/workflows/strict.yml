@@ -43,7 +43,7 @@ jobs:
       - name: Install release contract tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv python3-venv
+          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv python3-venv appstream squashfs-tools
       - name: Python release stable tests
         run: python3 -m unittest discover -s tests -p 'test_release_*.py' -v
       - name: CI policy and scope contracts

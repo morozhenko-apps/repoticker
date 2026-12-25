@@ -33,6 +33,7 @@ MIMES = {
     ".AppImage": "application/octet-stream",
     ".exe": "application/octet-stream",
     ".gz": "application/gzip",
+    ".rpm": "application/x-rpm",
     ".gpg": "application/pgp-keys",
     ".sha256": "text/plain",
     ".json": "application/json",
@@ -263,6 +264,8 @@ def latest_manifest(immutable, version, commit):
         ("linux", "deb", f"linux/repoticker_{version}_amd64.deb"),
         ("linux", "appimage", f"linux/RepoTicker-{version}-linux-x64.AppImage"),
         ("windows", "nsis", f"windows/RepoTicker-Setup-{version}-win-x64.exe"),
+        ("linux", "tar.gz", f"linux/RepoTicker-{version}-linux-x64.tar.gz"),
+        ("linux", "rpm", f"linux/repoticker-{version}-1.x86_64.rpm"),
     ):
         file = immutable[key]
         files.append({"platform": platform, "arch": "x64", "flavor": "desktop", "format": format_,
@@ -270,7 +273,8 @@ def latest_manifest(immutable, version, commit):
     value = {"schema": 2, "product": "RepoTicker", "version": version, "tag": "v" + version,
              "commit": commit, "revision": None, "published_at": None, "release_notes": None, "files": files}
     parse_public_manifest((json.dumps(value, indent=2, sort_keys=True) + "\n").encode(),
-                          "RepoTicker", enabled_optional=[])
+                          "RepoTicker", enabled_optional=[("linux", "x64", "desktop", "tar.gz"),
+                                                         ("linux", "x64", "desktop", "rpm")])
     return value
 
 
@@ -399,7 +403,10 @@ def check_latest(data, candidate):
         return False
     current = json.loads(data.decode("utf8"), object_pairs_hook=unique_object)
     if isinstance(current, dict) and current.get("schema") == 2:
-        current = parse_public_manifest(data, "RepoTicker", enabled_optional=[])
+        current = parse_public_manifest(data, "RepoTicker")
+        formats = {item["format"] for item in current["files"]} & {"tar.gz", "rpm"}
+        if formats not in (set(), {"tar.gz", "rpm"}):
+            raise ValueError("Invalid existing optional release inventory")
         order = version_key(current["version"])
     else:
         if not isinstance(current, dict) or set(current) != {"schema", "product", "version", "tag", "commit", "files"}:

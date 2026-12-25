@@ -89,8 +89,7 @@ jobs:
           set -euo pipefail
           VERSION="$(python3 scripts/release_version.py)"
           python3 scripts/release_assets.py collect --source target/release/bundle --target "$OUT" --platform linux --version "$VERSION"
-          python3 scripts/linux_archive.py --deb "$OUT/repoticker_${VERSION}_amd64.deb" --version "$VERSION" --output "$OUT"
-          python3 scripts/linux_rpm.py --deb "$OUT/repoticker_${VERSION}_amd64.deb" --archive "$OUT/RepoTicker-${VERSION}-linux-x64.tar.gz" --version "$VERSION" --output "$OUT"
+          python3 scripts/release_assets.py finalize-linux --target "$OUT" --version "$VERSION"
           (cd "$OUT" && sha256sum -c -- *.sha256)
           printf '%s\n' "$GITHUB_SHA" > "$OUT/SOURCE_SHA.txt"
           printf '%s\n' 'UNRELEASED dev acceptance only: not signed APT, not an official release.' > "$OUT/NOT_A_RELEASE.txt"

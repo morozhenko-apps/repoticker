@@ -17,13 +17,16 @@ METADATA_PATH = appstream_path("RepoTicker")
 METADATA_SOURCE = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/metainfo/com.morozhenko.repoticker.metainfo.xml"
 
 TYPES = {
-    "linux": [".deb", ".AppImage"],
+    "linux": [".deb", ".AppImage", ".tar.gz", ".rpm"],
     "windows": [".exe"],
     "macos": [".dmg"],
 }
+BUNDLE_TYPES = {**TYPES, "linux": [".deb", ".AppImage"]}
 MIMES = {
     ".deb": "application/vnd.debian.binary-package",
     ".AppImage": "application/octet-stream",
+    ".tar.gz": "application/gzip",
+    ".rpm": "application/x-rpm",
     ".exe": "application/octet-stream",
     ".dmg": "application/x-apple-diskimage",
 }
@@ -42,6 +45,10 @@ def canonical(version, platform, ext):
         return f"repoticker_{version}_amd64.deb"
     if ext == ".AppImage":
         return f"RepoTicker-{version}-linux-x64.AppImage"
+    if ext == ".tar.gz":
+        return f"RepoTicker-{version}-linux-x64.tar.gz"
+    if ext == ".rpm":
+        return f"repoticker-{version}-1.x86_64.rpm"
     if ext == ".exe":
         return f"RepoTicker-Setup-{version}-win-x64.exe"
     if ext == ".dmg":
@@ -73,7 +80,7 @@ def collect(source, target, platform, version):
         if not releases or releases[0].get("version") != version:
             raise ValueError("AppStream release version differs from candidate")
         subprocess.run(["appstreamcli", "validate", "--no-net", "--strict", "--pedantic", str(METADATA_SOURCE)], check=True)
-    for ext in TYPES[platform]:
+    for ext in BUNDLE_TYPES[platform]:
         choices = [
             p for p in source.rglob("*") if p.is_file() and not p.is_symlink()
             and p.name.endswith(ext) and source_has_version(p.name, version)
@@ -130,6 +137,60 @@ def collect(source, target, platform, version):
     ) + "\n")
 
 
+def finalize_linux(target, version, project):
+    """Derive both forward formats from the exact collected DEB, then seal all four."""
+    from linux_archive import build as build_archive
+    from linux_rpm import build as build_rpm
+    if not SEMVER.fullmatch(version) or not target.is_dir() or target.is_symlink():
+        raise ValueError("Invalid Linux release input")
+    expected = {canonical(version, "linux", ext) for ext in BUNDLE_TYPES["linux"]}
+    if {p.name for p in target.iterdir()} != expected | {name + ".sha256" for name in expected} | {"part.json"}:
+        raise ValueError("Unexpected Linux collection inventory")
+    def descriptor(ext):
+        name = canonical(version, "linux", ext)
+        path = target / name
+        side = target / (name + ".sha256")
+        if any(not p.is_file() or p.is_symlink() for p in (path, side)) or not 0 < path.stat().st_size < 350 * 1024 * 1024:
+            raise ValueError("Invalid release package or sidecar")
+        sha = digest(path)
+        if side.read_bytes() != f"{sha}  {name}\n".encode("ascii"):
+            raise ValueError("Release sidecar mismatch")
+        return {"path": f"linux/{name}", "sha256": sha, "size": path.stat().st_size,
+                "contentType": MIMES[ext]}
+    part = target / "part.json"
+    if not part.is_file() or part.is_symlink() or part.stat().st_size > 65536:
+        raise ValueError("Invalid Linux collection descriptor")
+    original = {"platform": "linux", "version": version,
+                "files": [descriptor(ext) for ext in BUNDLE_TYPES["linux"]]}
+    if json.loads(part.read_text()) != original:
+        raise ValueError("Linux collection descriptor mismatch")
+    deb = target / canonical(version, "linux", ".deb")
+    # Builders validate exact DEB/TAR/RPM payloads and create immutable pairs.
+    with tempfile.TemporaryDirectory(prefix=".forward-linux-", dir=target.parent) as temp:
+        work = Path(temp)
+        archive = build_archive(deb, version, work, project / "LICENSE")
+        rpm = build_rpm(deb, archive, version, work, project)
+        created = []
+        try:
+            for source, ext in ((archive, ".tar.gz"), (rpm, ".rpm")):
+                if source.name != canonical(version, "linux", ext):
+                    raise ValueError("Wrong derived release package name")
+                for item in (source, source.with_name(source.name + ".sha256")):
+                    dest = target / item.name
+                    dest.hardlink_to(item)
+                    created.append(dest)
+            if [descriptor(ext) for ext in BUNDLE_TYPES["linux"]] != original["files"]:
+                raise ValueError("Collected Linux packages changed during derivation")
+            value = {**original, "files": [descriptor(ext) for ext in TYPES["linux"]]}
+            staged = work / "part.json"
+            staged.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+            staged.replace(part)
+        except BaseException:
+            for path in created:
+                path.unlink()
+            raise
+
+
 def merge(parts, output, version):
     found = {}
     catalog = {}
@@ -139,7 +200,7 @@ def merge(parts, output, version):
         if platform not in TYPES or platform in found or obj["version"] != version:
             raise ValueError("Wrong or duplicate platform/version")
         found[platform] = True
-        if {Path(v["path"]).suffix for v in obj["files"]} != set(TYPES[platform]):
+        if {v["path"] for v in obj["files"]} != {f"{platform}/{canonical(version, platform, ext)}" for ext in TYPES[platform]} or len(obj["files"]) != len(TYPES[platform]):
             raise ValueError("Incomplete platform artifacts")
         for item in obj["files"]:
             rel = Path(item["path"])
@@ -168,6 +229,9 @@ def main():
     c.add_argument("--target", type=Path, required=True)
     c.add_argument("--platform", choices=TYPES, required=True)
     c.add_argument("--version", required=True)
+    f = sub.add_parser("finalize-linux")
+    f.add_argument("--target", type=Path, required=True)
+    f.add_argument("--version", required=True)
     m = sub.add_parser("merge")
     m.add_argument("--part", type=Path, action="append", required=True)
     m.add_argument("--output", type=Path, required=True)
@@ -176,6 +240,8 @@ def main():
     try:
         if a.command == "collect":
             collect(a.source, a.target, a.platform, a.version)
+        elif a.command == "finalize-linux":
+            finalize_linux(a.target, a.version, Path(__file__).resolve().parents[1])
         else:
             merge(a.part, a.output, a.version)
     except (ValueError, OSError, subprocess.CalledProcessError) as e:

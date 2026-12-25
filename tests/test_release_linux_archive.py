@@ -195,14 +195,16 @@ class LinuxArchiveContract(unittest.TestCase):
         release = (ROOT / ".github/workflows/desktop-release-candidates.yml").read_text()
         self.assertEqual(candidate.count("cargo tauri build --verbose --bundles deb,appimage -- --locked"), 1)
         collect = candidate.index("python3 scripts/release_assets.py collect")
-        archive = candidate.index('python3 scripts/linux_archive.py --deb "$OUT/repoticker_${VERSION}_amd64.deb"')
+        archive = candidate.index('python3 scripts/release_assets.py finalize-linux --target "$OUT"')
         verify = candidate.index("sha256sum -c -- *.sha256")
         self.assertLess(collect, archive)
         self.assertLess(archive, verify)
         self.assertIn("candidate-linux/RepoTicker-*-linux-x64.tar.gz.sha256", candidate)
         self.assertNotIn("r2_release.py", candidate)
-        self.assertNotIn("linux_archive.py", release)
-        self.assertNotIn("tar.gz", release)
+        self.assertEqual(candidate.count("scripts/release_assets.py finalize-linux"), 1)
+        self.assertIn("scripts/release_assets.py finalize-linux", release)
+        self.assertIn("-linux-x64.tar.gz.sha256", release)
+        self.assertLess(release.index("scripts/release_assets.py finalize-linux"), release.index("scripts/release_manifest.py platform"))
 
 
 if __name__ == "__main__":

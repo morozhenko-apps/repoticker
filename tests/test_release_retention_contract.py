@@ -64,6 +64,7 @@ class ReleaseArtifactRetention(unittest.TestCase):
         self.assertEqual(workflow.count("scripts/release_manifest.py platform"), 2)
         for suffix in ("_amd64.deb", "_amd64.deb.sha256",
                        "-linux-x64.AppImage", "-linux-x64.AppImage.sha256",
+                       "-linux-x64.tar.gz", "-linux-x64.tar.gz.sha256", "-1.x86_64.rpm", "-1.x86_64.rpm.sha256",
                        "-win-x64.exe", "-win-x64.exe.sha256"):
             self.assertIn(suffix, before_publish)
         self.assertEqual(before_publish.count("/part.json"), 2)

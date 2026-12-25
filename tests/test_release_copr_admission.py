@@ -155,7 +155,7 @@ class ProductWorkflowContract(unittest.TestCase):
         workflow = yaml.load((root / '.github/workflows/copr-release.yml').read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(set(workflow['on']), {'workflow_dispatch'})
         self.assertEqual(workflow['permissions'], {'contents':'read','actions':'read'})
-        self.assertEqual(set(workflow['jobs']), {'prepare','submit-first','status'})
+        self.assertEqual(set(workflow['jobs']), {'prepare','submit-first','status','verify-published'})
         job = workflow['jobs']['prepare']
         self.assertNotIn('environment', job)
         self.assertNotIn('secrets.', str(job))
@@ -181,3 +181,12 @@ class ProductWorkflowContract(unittest.TestCase):
         self.assertIn('COPR_LOGIN', str(submit));self.assertIn('COPR_TOKEN', str(submit))
         self.assertIn('scripts/copr_first_provider.py status', str(workflow['jobs']['status']))
         self.assertIn('COPR first submission is not enabled', str(job))
+        verify = workflow['jobs']['verify-published']
+        self.assertNotIn('environment', verify)
+        self.assertNotIn('secrets.', str(verify))
+        self.assertIn("inputs.verify_build_id == ''", job['if'])
+        self.assertIn("inputs.verify_build_id == ''", submit['if'])
+        self.assertIn("inputs.verify_build_id != ''", verify['if'])
+        self.assertIn('"$SUBMIT_FIRST" == false', str(verify))
+        self.assertIn('verify-source', str(verify))
+        self.assertIn('copr_native_acceptance.sh', str(verify))

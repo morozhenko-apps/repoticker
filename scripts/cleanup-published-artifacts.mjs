@@ -88,7 +88,8 @@ async function listRunArtifacts(run, token, request) {
     const url = "https://api.github.com/repos/" + REPO +
       "/actions/runs/" + run + "/artifacts?per_page=100&page=" + page;
     const response = await request(url, {
-      headers: {Authorization: "Bearer " + token, Accept:"application/vnd.github+json"}
+      headers: {Authorization: "Bearer " + token, Accept:"application/vnd.github+json"},
+      cache:"no-store", redirect:"error"
     });
     if (response.status !== 200) throw Error("Could not list GitHub Actions artifacts");
     const payload = await response.json();
@@ -100,19 +101,7 @@ async function listRunArtifacts(run, token, request) {
   throw Error("Too many artifacts for safe cleanup");
 }
 
-export async function deletePublishedArtifacts(receipt, token, request = fetch, expectedIds) {
-  validateR2Receipt(receipt); // no DELETE without verified readback proof
-  if (!token) throw Error("Missing Actions-write cleanup token");
-  if (!expectedIds || Object.keys(expectedIds).length !== TRANSPORT_NAMES.size ||
-      [...TRANSPORT_NAMES].some(name => !Number.isSafeInteger(expectedIds[name]) || expectedIds[name] < 1) ||
-      new Set(Object.values(expectedIds)).size !== TRANSPORT_NAMES.size) {
-    throw Error("Missing or ambiguous exact transfer artifact IDs");
-  }
-  const runId = receipt.artifacts[0].run_id;
-  // Inspect all three temporary artifacts before the first destructive request.
-  // A foreign second archive, duplicate or bad listing must never
-  // allow deletion of an otherwise valid first archive.
-  const artifacts = await listRunArtifacts(runId, token, request);
+function selectReleaseArtifacts(artifacts, expectedIds, runId, commit) {
   const approved = [];
   for (const name of TRANSPORT_NAMES) {
     const target = {name};
@@ -122,7 +111,7 @@ export async function deletePublishedArtifacts(receipt, token, request = fetch, 
     const artifact = matches[0];
     if (!Number.isSafeInteger(artifact.id) || artifact.id < 1 ||
         artifact.workflow_run?.id !== runId ||
-        artifact.workflow_run?.head_sha !== receipt.commit) {
+        artifact.workflow_run?.head_sha !== commit) {
       throw Error("Artifact belongs to a different build; refusing deletion");
     }
     approved.push({target, artifact});
@@ -138,18 +127,48 @@ export async function deletePublishedArtifacts(receipt, token, request = fetch, 
       throw Error("Release artifact identity mismatch; refusing deletion");
     }
   }
+  return approved;
+}
+
+export async function deletePublishedArtifacts(receipt, token, request = fetch, expectedIds) {
+  validateR2Receipt(receipt); // no DELETE without verified readback proof
+  if (!token) throw Error("Missing Actions-write cleanup token");
+  if (!expectedIds || Object.keys(expectedIds).length !== TRANSPORT_NAMES.size ||
+      [...TRANSPORT_NAMES].some(name => !Number.isSafeInteger(expectedIds[name]) || expectedIds[name] < 1) ||
+      new Set(Object.values(expectedIds)).size !== TRANSPORT_NAMES.size) {
+    throw Error("Missing or ambiguous exact transfer artifact IDs");
+  }
+  const runId = receipt.artifacts[0].run_id;
+  // Validate the complete inventory before any destructive request.
+  const approved = selectReleaseArtifacts(await listRunArtifacts(runId, token, request), expectedIds, runId, receipt.commit);
+  const headers = {Authorization:"Bearer " + token,Accept:"application/vnd.github+json"};
+  const artifactUrl = id => "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id;
+  const confirmed = new Set();
+  async function confirmAbsent(id) {
+    // The independently addressed endpoint, not the potentially stale run
+    // inventory, must prove absence. Never accept redirects or cached results.
+    const direct = await request(artifactUrl(id), {method:"GET", headers, cache:"no-store", redirect:"error"});
+    if (direct.status !== 404) throw Error("Exact artifact remains or absence is unconfirmed");
+    confirmed.add(id);
+  }
+
+  // A partial inventory must not authorize success while hiding a live
+  // frozen ID. Verify all absent IDs before the first destructive request.
+  const listed = new Set(approved.map(({artifact}) => artifact.id));
+  for (const id of Object.values(expectedIds)) {
+    if (!listed.has(id)) await confirmAbsent(id);
+  }
+
   let removed = 0;
-  for (const {target, artifact} of approved) {
-    const response = await request(
-      "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + artifact.id,
-      {method:"DELETE",headers:{Authorization:"Bearer " + token,Accept:"application/vnd.github+json"}}
-    );
-    if (response.status !== 204) throw Error("GitHub Actions artifact cleanup failed");
-    removed++;
-    const remaining = await listRunArtifacts(runId, token, request);
-    if (remaining.some(a => a.id === artifact.id || a.name === target.name)) {
-      throw Error("Deleted artifact remains in GitHub Actions listing");
-    }
+  for (const {artifact} of approved) {
+    const response = await request(artifactUrl(artifact.id), {method:"DELETE", headers, redirect:"error"});
+    if (response.status !== 204 && response.status !== 404) throw Error("GitHub Actions artifact cleanup failed");
+    await confirmAbsent(artifact.id);
+    if (response.status === 204) removed++;
+  }
+  const remaining = selectReleaseArtifacts(await listRunArtifacts(runId, token, request), expectedIds, runId, receipt.commit);
+  if (remaining.some(({artifact}) => !confirmed.has(artifact.id))) {
+    throw Error("Unconfirmed release artifact remains in GitHub Actions listing");
   }
   return removed;
 }

@@ -93,9 +93,17 @@ test("Given_a_release_When_cleanup_deletes_only_matching_artifacts_and_independe
     const list=url.match(/\/actions\/runs\/(\d+)\/artifacts\?/);
     if(list)return {status:200,json:async()=>({artifacts:items.get(Number(list[1]))})};
     const del=url.match(/\/actions\/artifacts\/(\d+)$/);
-    assert.equal(options.method,"DELETE");
     assert.ok(del);
     const id=Number(del[1]);
+    if (options.method === "GET") {
+      assert.equal(options.redirect,"error");
+      assert.equal(options.cache,"no-store");
+      assert.ok([101,102,103].includes(id),"confirm only a frozen transfer ID");
+      assert.ok(!items.get(51).some(a=>a.id===id),"exact artifact is absent");
+      return {status:404};
+    }
+    assert.equal(options.method,"DELETE");
+    assert.equal(options.redirect,"error");
     deleted.push(id);
     for(const [run,arr] of items) items.set(run,arr.filter(a=>a.id!==id));
     return {status:204};
@@ -186,7 +194,7 @@ test("Given_a_release_When_Mode_B_GitHub_artifact_listing_errors_and_ambiguous_m
 test("Given_a_release_When_Mode_B_failed_delete_and_failed_post-delete_confirmation_cannot_report_completion_Then_cleanup_contract_holds",async()=>{
   const artifact={id:101,name:"repoticker-linux",
     workflow_run:{id:51,head_sha:COMMIT}};
-  for(const failure of ["delete-fails","still-listed"]) {
+  for(const failure of ["delete-fails","direct-present","direct-forbidden","direct-redirect","direct-unavailable"]) {
     let calls=0;
     const request=async(url,options={})=>{
       calls++;
@@ -194,13 +202,15 @@ test("Given_a_release_When_Mode_B_failed_delete_and_failed_post-delete_confirmat
         return {status:failure==="delete-fails"?503:204};
       if(url.includes("/runs/51/"))
         return {status:200,json:async()=>({artifacts:[artifact]})};
-      return {status:200,json:async()=>({artifacts:[]})};
+      assert.equal(options.method,"GET");
+      if (!url.endsWith("/101")) return {status:404};
+      return {status:{"direct-present":200,"direct-forbidden":403,"direct-redirect":302,"direct-unavailable":503}[failure]};
     };
     await assert.rejects(
       deletePublishedArtifacts(receipt(),"test-only-token",request),
-      failure==="delete-fails"?/cleanup failed/:/remains/
+      failure==="delete-fails"?/cleanup failed/:/absence is unconfirmed/
     );
-    assert.ok(calls>=2);
+    assert.equal(calls,failure==="delete-fails"?4:5,"stop at first unresolved request");
   }
 });
 
@@ -208,7 +218,9 @@ test("Given_a_release_When_Mode_B_cleanup_with_no_credentials_or_missing_archive
   let calls=0;
   await assert.rejects(deletePublishedArtifacts(receipt(),"",()=>{calls++;}),/Missing Actions-write/);
   assert.equal(calls,0);
-  const request=async()=>({status:200,json:async()=>({artifacts:[]})});
+  const request=async(url,options={})=>url.includes("/runs/51/")
+    ? {status:200,json:async()=>({artifacts:[]})}
+    : {status:options.method==="GET"?404:500};
   assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),0);
 });
 
@@ -364,5 +376,118 @@ test("Manifest identity is checked before any cleanup", async () => {
     };
     await assert.rejects(deletePublishedArtifacts(receipt(),"token",request),/identity mismatch|different build/);
     assert.equal(deletes,0);
+  }
+});
+
+const ownedArtifact=(name,id)=>({id,name,workflow_run:{id:51,head_sha:COMMIT}});
+const ownedLinux=()=>ownedArtifact("repoticker-linux",101);
+const ownedWindows=()=>ownedArtifact("repoticker-windows",102);
+const ownedManifest=()=>ownedArtifact("repoticker-manifest",103);
+
+test("Given_StaleRunListing_When_ExactIdsAreAbsent_Then_ConfirmCleanupWithoutRetryingDelete",async()=>{
+  const listing=[ownedLinux(),ownedWindows(),ownedManifest(),ownedArtifact("unrelated",111)];
+  const calls=[];
+  const request=async(url,options={})=>{
+    if(url.includes("/runs/51/")){
+      calls.push("LIST");
+      return {status:200,json:async()=>({artifacts:listing})};
+    }
+    const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+    calls.push(options.method+" "+id);
+    assert.equal(options.redirect,"error");
+    assert.ok([101,102,103].includes(id),"never access unrelated IDs");
+    return {status:options.method==="DELETE"?(id===102?404:204):404};
+  };
+  assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),2);
+  assert.deepEqual(calls,["LIST","DELETE 101","GET 101","DELETE 102","GET 102","DELETE 103","GET 103","LIST"]);
+});
+
+test("Given_FinalListingHasMismatchedIdentity_When_CleanupRuns_Then_FailsClosed",async()=>{
+  const scenarios=[
+    ["renamed confirmed ID",[ownedArtifact("unrelated",101)],/identity mismatch/],
+    ["replacement ID",[ownedArtifact("repoticker-linux",104)],/identity mismatch/],
+    ["foreign source revision",[{...ownedLinux(),workflow_run:{id:51,head_sha:"f".repeat(40)}}],/different build/],
+    ["foreign source run",[{...ownedLinux(),workflow_run:{id:52,head_sha:COMMIT}}],/different build/],
+    ["duplicate final row",[ownedLinux(),ownedLinux()],/Ambiguous/],
+  ];
+  for(const [label,finalListing,error] of scenarios){
+    const calls=[];
+    let lists=0;
+    const request=async(url,options={})=>{
+      if(url.includes("/runs/51/")){
+        calls.push("LIST");
+        return {status:200,json:async()=>({artifacts:++lists===1?[ownedLinux()]:finalListing})};
+      }
+      const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+      calls.push(options.method+" "+id);
+      return {status:options.method==="DELETE"?204:404};
+    };
+    await assert.rejects(deletePublishedArtifacts(receipt(),"test-only-token",request),error,label);
+    assert.deepEqual(calls,["LIST","GET 102","GET 103","DELETE 101","GET 101","LIST"],label);
+  }
+});
+
+test("Given_AlreadyAbsentArtifacts_When_FinalListingHasOnlyUnrelatedRows_Then_IdempotentWithoutDelete",async()=>{
+  const calls=[];
+  const request=async(url,options={})=>{
+    assert.notEqual(options.method,"DELETE");
+    if(url.includes("/runs/51/")){
+      calls.push("LIST");
+      return {status:200,json:async()=>({artifacts:[ownedArtifact("unrelated",111)]})};
+    }
+    const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+    calls.push(options.method+" "+id);
+    assert.equal(options.cache,"no-store");
+    return {status:404};
+  };
+  assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),0);
+  assert.deepEqual(calls,["LIST","GET 101","GET 102","GET 103","LIST"]);
+});
+
+test("Given_MissingExactIdInInitialListing_When_DirectAbsenceUnconfirmed_Then_NeverDelete",async()=>{
+  for (const [missingName,missingId] of Object.entries(expectedIds)) {
+    for (const status of [200,403,302,503]) {
+      const inventory=[ownedLinux(),ownedWindows(),ownedManifest()].filter(a=>a.name!==missingName);
+      const calls=[];
+      const request=async(url,options={})=>{
+        if(url.includes("/runs/51/")){
+          calls.push("LIST");
+          return {status:200,json:async()=>({artifacts:inventory})};
+        }
+        const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+        calls.push(options.method+" "+id);
+        assert.equal(options.cache,"no-store");
+        assert.equal(options.redirect,"error");
+        return {status};
+      };
+      await assert.rejects(deletePublishedArtifacts(receipt(),"test-only-token",request),/absence is unconfirmed/);
+      assert.deepEqual(calls,["LIST","GET "+missingId],missingName+" "+status);
+    }
+  }
+});
+
+test("Given_MissingExactIdIsDirect404_When_OtherTransfersRemain_Then_DeleteOnlyPresentIds",async()=>{
+  for (const [missingName,missingId] of Object.entries(expectedIds)) {
+    const staleListing=[ownedLinux(),ownedWindows(),ownedManifest()];
+    const initial=staleListing.filter(a=>a.name!==missingName);
+    const calls=[];
+    let lists=0;
+    const request=async(url,options={})=>{
+      if(url.includes("/runs/51/")){
+        calls.push("LIST");
+        return {status:200,json:async()=>({artifacts:++lists===1?initial:staleListing})};
+      }
+      const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+      calls.push(options.method+" "+id);
+      assert.equal(options.redirect,"error");
+      if(options.method==="GET") {
+        assert.equal(options.cache,"no-store");
+        return {status:404};
+      }
+      return {status:204};
+    };
+    assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),2);
+    assert.deepEqual(calls,["LIST","GET "+missingId,
+      ...initial.flatMap(a=>["DELETE "+a.id,"GET "+a.id]),"LIST"]);
   }
 });

@@ -97,7 +97,9 @@ test("Given_a_release_When_cleanup_deletes_only_matching_artifacts_and_independe
     const id=Number(del[1]);
     if (options.method === "GET") {
       assert.equal(options.redirect,"error");
-      assert.ok(deleted.includes(id),"confirm only after deleting exact ID");
+      assert.equal(options.cache,"no-store");
+      assert.ok([101,102,103].includes(id),"confirm only a frozen transfer ID");
+      assert.ok(!items.get(51).some(a=>a.id===id),"exact artifact is absent");
       return {status:404};
     }
     assert.equal(options.method,"DELETE");
@@ -201,13 +203,14 @@ test("Given_a_release_When_Mode_B_failed_delete_and_failed_post-delete_confirmat
       if(url.includes("/runs/51/"))
         return {status:200,json:async()=>({artifacts:[artifact]})};
       assert.equal(options.method,"GET");
+      if (!url.endsWith("/101")) return {status:404};
       return {status:{"direct-present":200,"direct-forbidden":403,"direct-redirect":302,"direct-unavailable":503}[failure]};
     };
     await assert.rejects(
       deletePublishedArtifacts(receipt(),"test-only-token",request),
       failure==="delete-fails"?/cleanup failed/:/absence is unconfirmed/
     );
-    assert.equal(calls,failure==="delete-fails"?2:3,"stop at first unresolved request");
+    assert.equal(calls,failure==="delete-fails"?4:5,"stop at first unresolved request");
   }
 });
 
@@ -215,7 +218,9 @@ test("Given_a_release_When_Mode_B_cleanup_with_no_credentials_or_missing_archive
   let calls=0;
   await assert.rejects(deletePublishedArtifacts(receipt(),"",()=>{calls++;}),/Missing Actions-write/);
   assert.equal(calls,0);
-  const request=async()=>({status:200,json:async()=>({artifacts:[]})});
+  const request=async(url,options={})=>url.includes("/runs/51/")
+    ? {status:200,json:async()=>({artifacts:[]})}
+    : {status:options.method==="GET"?404:500};
   assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),0);
 });
 
@@ -397,9 +402,8 @@ test("Given_StaleRunListing_When_ExactIdsAreAbsent_Then_ConfirmCleanupWithoutRet
   assert.deepEqual(calls,["LIST","DELETE 101","GET 101","DELETE 102","GET 102","DELETE 103","GET 103","LIST"]);
 });
 
-test("Given_FinalListingHasUnconfirmedOrMismatchedIdentity_When_CleanupRuns_Then_FailsClosed",async()=>{
+test("Given_FinalListingHasMismatchedIdentity_When_CleanupRuns_Then_FailsClosed",async()=>{
   const scenarios=[
-    ["unconfirmed late archive",[ownedLinux(),ownedWindows()],/Unconfirmed release artifact/],
     ["renamed confirmed ID",[ownedArtifact("unrelated",101)],/identity mismatch/],
     ["replacement ID",[ownedArtifact("repoticker-linux",104)],/identity mismatch/],
     ["foreign source revision",[{...ownedLinux(),workflow_run:{id:51,head_sha:"f".repeat(40)}}],/different build/],
@@ -419,18 +423,71 @@ test("Given_FinalListingHasUnconfirmedOrMismatchedIdentity_When_CleanupRuns_Then
       return {status:options.method==="DELETE"?204:404};
     };
     await assert.rejects(deletePublishedArtifacts(receipt(),"test-only-token",request),error,label);
-    assert.deepEqual(calls,["LIST","DELETE 101","GET 101","LIST"],label);
+    assert.deepEqual(calls,["LIST","GET 102","GET 103","DELETE 101","GET 101","LIST"],label);
   }
 });
 
 test("Given_AlreadyAbsentArtifacts_When_FinalListingHasOnlyUnrelatedRows_Then_IdempotentWithoutDelete",async()=>{
-  let lists=0;
+  const calls=[];
   const request=async(url,options={})=>{
-    assert.match(url,/\/actions\/runs\/51\/artifacts\?/);
     assert.notEqual(options.method,"DELETE");
-    lists++;
-    return {status:200,json:async()=>({artifacts:[ownedArtifact("unrelated",111)]})};
+    if(url.includes("/runs/51/")){
+      calls.push("LIST");
+      return {status:200,json:async()=>({artifacts:[ownedArtifact("unrelated",111)]})};
+    }
+    const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+    calls.push(options.method+" "+id);
+    assert.equal(options.cache,"no-store");
+    return {status:404};
   };
   assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),0);
-  assert.equal(lists,2);
+  assert.deepEqual(calls,["LIST","GET 101","GET 102","GET 103","LIST"]);
+});
+
+test("Given_MissingExactIdInInitialListing_When_DirectAbsenceUnconfirmed_Then_NeverDelete",async()=>{
+  for (const [missingName,missingId] of Object.entries(expectedIds)) {
+    for (const status of [200,403,302,503]) {
+      const inventory=[ownedLinux(),ownedWindows(),ownedManifest()].filter(a=>a.name!==missingName);
+      const calls=[];
+      const request=async(url,options={})=>{
+        if(url.includes("/runs/51/")){
+          calls.push("LIST");
+          return {status:200,json:async()=>({artifacts:inventory})};
+        }
+        const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+        calls.push(options.method+" "+id);
+        assert.equal(options.cache,"no-store");
+        assert.equal(options.redirect,"error");
+        return {status};
+      };
+      await assert.rejects(deletePublishedArtifacts(receipt(),"test-only-token",request),/absence is unconfirmed/);
+      assert.deepEqual(calls,["LIST","GET "+missingId],missingName+" "+status);
+    }
+  }
+});
+
+test("Given_MissingExactIdIsDirect404_When_OtherTransfersRemain_Then_DeleteOnlyPresentIds",async()=>{
+  for (const [missingName,missingId] of Object.entries(expectedIds)) {
+    const staleListing=[ownedLinux(),ownedWindows(),ownedManifest()];
+    const initial=staleListing.filter(a=>a.name!==missingName);
+    const calls=[];
+    let lists=0;
+    const request=async(url,options={})=>{
+      if(url.includes("/runs/51/")){
+        calls.push("LIST");
+        return {status:200,json:async()=>({artifacts:++lists===1?initial:staleListing})};
+      }
+      const id=Number(url.match(/\/actions\/artifacts\/(\d+)$/)?.[1]);
+      calls.push(options.method+" "+id);
+      assert.equal(options.redirect,"error");
+      if(options.method==="GET") {
+        assert.equal(options.cache,"no-store");
+        return {status:404};
+      }
+      return {status:204};
+    };
+    assert.equal(await deletePublishedArtifacts(receipt(),"test-only-token",request),2);
+    assert.deepEqual(calls,["LIST","GET "+missingId,
+      ...initial.flatMap(a=>["DELETE "+a.id,"GET "+a.id]),"LIST"]);
+  }
 });

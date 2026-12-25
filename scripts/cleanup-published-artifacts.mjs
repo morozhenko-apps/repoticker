@@ -88,7 +88,8 @@ async function listRunArtifacts(run, token, request) {
     const url = "https://api.github.com/repos/" + REPO +
       "/actions/runs/" + run + "/artifacts?per_page=100&page=" + page;
     const response = await request(url, {
-      headers: {Authorization: "Bearer " + token, Accept:"application/vnd.github+json"}
+      headers: {Authorization: "Bearer " + token, Accept:"application/vnd.github+json"},
+      cache:"no-store", redirect:"error"
     });
     if (response.status !== 200) throw Error("Could not list GitHub Actions artifacts");
     const payload = await response.json();
@@ -141,17 +142,28 @@ export async function deletePublishedArtifacts(receipt, token, request = fetch, 
   // Validate the complete inventory before any destructive request.
   const approved = selectReleaseArtifacts(await listRunArtifacts(runId, token, request), expectedIds, runId, receipt.commit);
   const headers = {Authorization:"Bearer " + token,Accept:"application/vnd.github+json"};
+  const artifactUrl = id => "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id;
   const confirmed = new Set();
+  async function confirmAbsent(id) {
+    // The independently addressed endpoint, not the potentially stale run
+    // inventory, must prove absence. Never accept redirects or cached results.
+    const direct = await request(artifactUrl(id), {method:"GET", headers, cache:"no-store", redirect:"error"});
+    if (direct.status !== 404) throw Error("Exact artifact remains or absence is unconfirmed");
+    confirmed.add(id);
+  }
+
+  // A partial inventory must not authorize success while hiding a live
+  // frozen ID. Verify all absent IDs before the first destructive request.
+  const listed = new Set(approved.map(({artifact}) => artifact.id));
+  for (const id of Object.values(expectedIds)) {
+    if (!listed.has(id)) await confirmAbsent(id);
+  }
+
   let removed = 0;
   for (const {artifact} of approved) {
-    const url = "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + artifact.id;
-    const response = await request(url, {method:"DELETE", headers, redirect:"error"});
+    const response = await request(artifactUrl(artifact.id), {method:"DELETE", headers, redirect:"error"});
     if (response.status !== 204 && response.status !== 404) throw Error("GitHub Actions artifact cleanup failed");
-    // Run listings can lag a successful deletion. An exact, non-redirected
-    // GET is the independent source of truth for this artifact's absence.
-    const direct = await request(url, {method:"GET", headers, redirect:"error"});
-    if (direct.status !== 404) throw Error("Exact artifact remains or absence is unconfirmed");
-    confirmed.add(artifact.id);
+    await confirmAbsent(artifact.id);
     if (response.status === 204) removed++;
   }
   const remaining = selectReleaseArtifacts(await listRunArtifacts(runId, token, request), expectedIds, runId, receipt.commit);

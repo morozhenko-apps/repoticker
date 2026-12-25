@@ -15,7 +15,11 @@ const filesFor = (name, ext) => {
     "linux/repoticker_0.1.0_amd64.deb",
     "linux/repoticker_0.1.0_amd64.deb.sha256",
     "linux/RepoTicker-0.1.0-linux-x64.AppImage",
-    "linux/RepoTicker-0.1.0-linux-x64.AppImage.sha256"
+    "linux/RepoTicker-0.1.0-linux-x64.AppImage.sha256",
+    "linux/RepoTicker-0.1.0-linux-x64.tar.gz",
+    "linux/RepoTicker-0.1.0-linux-x64.tar.gz.sha256",
+    "linux/repoticker-0.1.0-1.x86_64.rpm",
+    "linux/repoticker-0.1.0-1.x86_64.rpm.sha256"
   ];
   if (name === "repoticker-windows") return [
     "windows/RepoTicker-Setup-0.1.0-win-x64.exe",
@@ -211,6 +215,8 @@ test("Given_a_release_When_Mode_B_cleanup_with_no_credentials_or_missing_archive
 test("Given_a_release_When_Mode_B_complete_platform_receipts_reject_wrong_file_sets_before_any_GitHub_request_Then_cleanup_contract_holds",async()=>{
   validateR2Receipt(receipt());
   const rejected=[
+    ...receipt().artifacts.flatMap((artifact,index)=>artifact.files.map((file,fileIndex)=>
+      ["missing "+file.url.split("/").pop(),r=>r.artifacts[index].files.splice(fileIndex,1)])),
     ["missing Linux checksum",r=>r.artifacts[0].files.pop()],
     ["missing Windows executable",r=>r.artifacts[1].files.shift()],
     ["duplicated Linux entry",r=>r.artifacts[0].files[3].url=r.artifacts[0].files[0].url],

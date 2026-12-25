@@ -18,7 +18,11 @@ inside() {
   local name="repoticker-$version-$release.x86_64"
   local work
   work=$(mktemp -d /tmp/copr-acceptance.XXXXXX)
-  trap 'rm -rf -- "$work"; rm -f -- "/etc/yum.repos.d/$repo.repo"' EXIT
+  local cleanup_command
+  # Bind only these proven container-owned paths now, while locals are in scope.
+  # EXIT runs after this function returns; a deferred reference to locals becomes unset.
+  printf -v cleanup_command 'rm -rf -- %q; rm -f -- %q' "$work" "/etc/yum.repos.d/$repo.repo"
+  trap "$cleanup_command" EXIT
   mkdir -m 700 "$work/gnupg"
   curl -fsS --proto '=https' --max-time 60 "$base/pubkey.gpg" -o "$work/pubkey.gpg"
   local actual
@@ -58,6 +62,10 @@ REPO
   done
   dnf -y remove repoticker
   ! rpm -q repoticker >/dev/null 2>&1 || refuse 'removal failed'
+  rm -rf -- "$work"
+  rm -f -- "/etc/yum.repos.d/$repo.repo"
+  [[ ! -e "$work" && ! -L "$work" && ! -e "/etc/yum.repos.d/$repo.repo" ]] || refuse 'temporary files remain'
+  trap - EXIT
   printf 'PASS signed COPR RPM, exact DNF repository install, loader verification and removal\n'
 }
 if [[ ${1:-} == --inside ]]; then shift; inside "$@"; exit; fi

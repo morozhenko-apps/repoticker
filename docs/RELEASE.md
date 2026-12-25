@@ -105,7 +105,13 @@ an empty exact provider project, sends once and reads back the build identity.
 An ambiguous submission is never retried automatically. The independent
 read-only status step reports missing, pending, failed, built-unverified or
 unknown; this is not repository visibility. COPR is not an enabled public
-channel until provider repository readback and native acceptance succeed.
+channel until provider repository readback and native acceptance succeed. The same manual workflow has a read-only
+verification lane for an exact succeeded build and its original SRPM digest.
+The verification lane never prepares or submits another package: it binds the
+current release source, provider build, uploaded SRPM bytes, published RPM digest
+and COPR signing key, then runs an isolated Fedora signed DNF transaction.
+A provider response with partial source metadata is not proof of publication;
+keep the precise build identity and verify available fields without repeating a POST.
 Later automatic dispatch and version updates require the verified first
 submission and explicit version-reconciliation contract. Expect and reconcile each
 enabled store independently against its actual version; a missing workflow,

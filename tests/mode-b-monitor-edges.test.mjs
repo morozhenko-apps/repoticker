@@ -42,14 +42,14 @@ function emptyRunnerAPI(path) {
 test("Mode B monitor refresh: exact 15-repository boundaries never overpoll", () => {
   assert.equal(monitorRefreshDelay(0), 120_000);
   assert.equal(monitorRefreshDelay(1), 120_000);
-  assert.equal(monitorRefreshDelay(15), 120_000);
-  assert.equal(monitorRefreshDelay(30), 120_000);
-  assert.equal(monitorRefreshDelay(31), 180_000);
-  assert.equal(monitorRefreshDelay(60), 240_000);
-  assert.equal(monitorRefreshDelay(100), 420_000);
+  assert.equal(monitorRefreshDelay(15), 180_000);
+  assert.equal(monitorRefreshDelay(30), 300_000);
+  assert.equal(monitorRefreshDelay(31), 360_000);
+  assert.equal(monitorRefreshDelay(60), 600_000);
+  assert.equal(monitorRefreshDelay(100), 1_020_000);
   assert.equal(monitorRefreshDelay(-2), 120_000);
   for (const input of [Number.NaN, 1.25, "30", Number.MAX_SAFE_INTEGER + 1]) {
-    assert.equal(monitorRefreshDelay(input), 420_000);
+    assert.equal(monitorRefreshDelay(input), 1_020_000);
   }
 });
 
@@ -95,6 +95,39 @@ test("Mode B installations: invalid response cannot masquerade as an empty autho
     /Invalid repository response/
   );
 });
+
+const invalidRepositoryRows = [null, {}, { full_name: null }, { full_name: 17 },
+  { full_name: false }, { full_name: [] }, { full_name: {} }];
+
+for (const [index, invalid] of invalidRepositoryRows.entries()) {
+  for (const hasValid of [false, true]) {
+    for (const explicit of [false, true]) {
+      test(`Given malformed repository row ${index}, Monitor rejects the inventory (valid row: ${hasValid}, explicit scope: ${explicit})`, async () => {
+        let downstreamCalls = 0;
+        const get = async path => {
+          if (path.startsWith("/user/installations?")) return {
+            installations: [installation("team", 17)]
+          };
+          if (path.startsWith("/user/installations/17/repositories?"))
+            return { repositories: hasValid ? [{ full_name: "team/a" }, invalid] : [invalid] };
+          downstreamCalls++;
+          throw Error("Unexpected downstream REST call");
+        };
+        let collections = 0;
+        await assert.rejects(collectForAccount({
+          get, selected: "team", selectedRepositories: explicit ? ["team/a"] : [],
+          collect: async () => {
+            collections++;
+            return { counts: { running: 0, queued: 0 },
+              coverage: { jobs: true }, errors: [] };
+          }
+        }), /Invalid repository response/);
+        assert.equal(collections, 0);
+        assert.equal(downstreamCalls, 0);
+      });
+    }
+  }
+}
 
 test("Mode B account collection: invalid selection never reaches installed repository endpoint", async () => {
   for (const bad of [
@@ -301,7 +334,7 @@ test("Mode B runner collector: complete empty API is authoritative zero", async 
   assert.equal(state.counts.busy, 0);
   assert.equal(state.checkedAtRunners, time);
   assert.equal(state.checkedAtTasks, time);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 6);
 });
 
 test("Mode B runner collector: one full runner page without a next page is unknown", async () => {
@@ -329,7 +362,7 @@ test("Mode B runner collector: malformed workflow run ID cannot fabricate queue 
     get: async path => {
       if (path.startsWith("/orgs/team/actions/runners")) return { runners: [] };
       if (path.includes("status=queued")) return runs({ id: "not-an-integer" });
-      if (path.includes("status=in_progress")) return runs();
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return runs();
       throw Error("jobs request must not be made for an invalid ID");
     }
   });
@@ -349,7 +382,7 @@ test("Mode B runner collector: job-run cap preserves partial evidence but no fal
       seen.push(path);
       if (path.startsWith("/orgs/team/actions/runners")) return { runners: [] };
       if (path.includes("status=queued")) return runs({ id: 11 }, { id: 12 });
-      if (path.includes("status=in_progress")) return runs();
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return runs();
       if (path.includes("/runs/11/jobs?")) return jobs({
         id: 101, status: "queued", labels: ["ubuntu-latest"]
       });
@@ -373,7 +406,7 @@ test("Mode B runner collector: denied jobs do not erase independently known runn
         labels: ["self-hosted", "linux"]
       }] };
       if (path.includes("status=queued")) throw Error("GitHub API permission denied.");
-      if (path.includes("status=in_progress")) return runs();
+      if (["in_progress", "requested", "waiting", "pending"].some(status => path.includes(`status=${status}&`))) return runs();
       throw Error("Unexpected jobs route");
     }
   });

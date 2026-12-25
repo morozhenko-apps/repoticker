@@ -4,7 +4,7 @@ RepoTicker is a local-first Git utility with optional GitHub read-only monitorin
 
 ## Git safety
 
-The app inspects repositories under explicitly enrolled folders. Fetch must not modify checked-out files. Safe synchronization refuses uncertain states: local changes, missing upstream, diverged history, unfinished Git operations and unsafe remote conditions. It does not silently stash, rebase, reset, force-push or override hooks. Users remain responsible for their own backups and Git permissions.
+The app inspects repositories under explicitly enrolled folders. Git subprocesses resolve each selected checkout from its own repository metadata rather than inheriting repository-local environment overrides for another checkout, index, object database or command-local configuration. Normal user Git configuration and authentication remain available. Fetch must not modify checked-out files. Safe synchronization refuses uncertain states: local changes, missing upstream, diverged history, unfinished Git operations and unsafe remote conditions. This includes bisect sessions that retain the checked-out branch and clean files (such as no-checkout bisect); resolve their markers in the selected worktree and permit synchronization again only after Git clears them. An existing operation marker blocks synchronization even if it is a dangling or cyclic symbolic link. If marker metadata cannot be inspected for a reason other than absence, the repository state remains unknown and synchronization is refused. It does not silently stash, rebase, reset, force-push or override hooks. Users remain responsible for their own backups and Git permissions.
 
 ## Credentials and provider data
 
@@ -56,6 +56,13 @@ action remains diagnosable, but must not interpolate arbitrary OS, Git,
 network, provider or filesystem error strings into stderr. Redaction must not
 change the action's return value, cancellation behavior, user-visible error
 state or safe fallback path.
+
+Settings command failures use a finite exact-match allowlist of public
+error labels or a localized operation-specific fallback. Unexpected native
+error bodies are not copied into the WebView, retained localized state or
+diagnostics. Preserve failed-operation draft/retry behavior, and report
+cleanup verification failure explicitly rather than claiming success.
+
 
 For implementation admission, check all native warning call sites for
 variable error interpolation and guard unintended debug branches.

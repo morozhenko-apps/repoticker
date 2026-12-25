@@ -1,4 +1,5 @@
 name: Preflight
+run-name: "${{ github.event_name == 'pull_request' && format('preflight-pr-v1:{0}:{1}', github.event.pull_request.number, github.sha) || github.ref_name }}"
 
 on:
   push:
@@ -27,6 +28,10 @@ concurrency:
 jobs:
   scope:
     name: Resolve verification scope
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -38,7 +43,16 @@ jobs:
           persist-credentials: false
       - name: Classify complete PR merge diff
         id: classify
-        run: bash scripts/ci-pr-scope.sh
+        env:
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && python3 scripts/ci_pr_reuse.py; then
+            echo 'Verified PR preflight reused'
+            echo 'required=false' >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/ci-pr-scope.sh
+          fi
 
   format_and_core:
     needs: scope
@@ -89,7 +103,7 @@ jobs:
       - name: Install release contract tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv python3-venv
+          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv python3-venv appstream squashfs-tools
       - name: Version and release metadata tests
         run: python3 -m unittest discover -s tests -p 'test_release_*.py' -v
 

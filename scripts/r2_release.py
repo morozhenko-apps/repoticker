@@ -17,6 +17,7 @@ import tempfile
 import io
 import urllib.request
 import zlib
+from public_release_manifest import parse as parse_public_manifest
 
 BUCKET = "app-dist"
 PREFIX = "dist/RepoTicker/"
@@ -32,6 +33,7 @@ MIMES = {
     ".AppImage": "application/octet-stream",
     ".exe": "application/octet-stream",
     ".gz": "application/gzip",
+    ".rpm": "application/x-rpm",
     ".gpg": "application/pgp-keys",
     ".sha256": "text/plain",
     ".json": "application/json",
@@ -256,23 +258,24 @@ def source_map(release, apt, version, commit):
 
 
 def latest_manifest(immutable, version, commit):
-    """A small mutable pointer; never a second binary or an update signature."""
-    def item(key):
+    """The common pointer describes only the currently approved release targets."""
+    files = []
+    for platform, format_, key in (
+        ("linux", "deb", f"linux/repoticker_{version}_amd64.deb"),
+        ("linux", "appimage", f"linux/RepoTicker-{version}-linux-x64.AppImage"),
+        ("windows", "nsis", f"windows/RepoTicker-Setup-{version}-win-x64.exe"),
+        ("linux", "tar.gz", f"linux/RepoTicker-{version}-linux-x64.tar.gz"),
+        ("linux", "rpm", f"linux/repoticker-{version}-1.x86_64.rpm"),
+    ):
         file = immutable[key]
-        return {"url": BASE + key, "sha256": digest(file), "size": file.stat().st_size}
-    return {
-        "schema": 1, "product": "RepoTicker",
-        "version": version, "tag": "v" + version, "commit": commit,
-        "files": {
-            "linux": {
-                "deb": item(f"linux/repoticker_{version}_amd64.deb"),
-                "appimage": item(f"linux/RepoTicker-{version}-linux-x64.AppImage"),
-            },
-            "windows": {
-                "installer": item(f"windows/RepoTicker-Setup-{version}-win-x64.exe")
-            },
-        },
-    }
+        files.append({"platform": platform, "arch": "x64", "flavor": "desktop", "format": format_,
+                      "url": BASE + key, "sha256": digest(file), "size": safe_file(file)})
+    value = {"schema": 2, "product": "RepoTicker", "version": version, "tag": "v" + version,
+             "commit": commit, "revision": None, "published_at": None, "release_notes": None, "files": files}
+    parse_public_manifest((json.dumps(value, indent=2, sort_keys=True) + "\n").encode(),
+                          "RepoTicker", enabled_optional=[("linux", "x64", "desktop", "tar.gz"),
+                                                         ("linux", "x64", "desktop", "rpm")])
+    return value
 
 
 def content_type(path):
@@ -399,38 +402,47 @@ def check_latest(data, candidate):
     if data is None:
         return False
     current = json.loads(data.decode("utf8"), object_pairs_hook=unique_object)
-    if not isinstance(current, dict) or set(current) != set(candidate):
-        raise ValueError("Invalid existing updater manifest")
-    version = current.get("version")
-    order = version_key(version)
-    if (type(current.get("schema")) is not int or current["schema"] != 1
-            or current.get("product") != "RepoTicker" or current.get("tag") != "v" + version
-            or not isinstance(current.get("commit"), str) or not COMMIT.fullmatch(current["commit"])):
-        raise ValueError("Invalid existing updater manifest identity")
-    files = current.get("files")
-    if not isinstance(files, dict) or set(files) != {"linux", "windows"}:
-        raise ValueError("Invalid existing updater manifest files")
-    paths = {
-        "linux": {"deb": f"linux/repoticker_{version}_amd64.deb",
-                  "appimage": f"linux/RepoTicker-{version}-linux-x64.AppImage"},
-        "windows": {"installer": f"windows/RepoTicker-Setup-{version}-win-x64.exe"},
-    }
-    for platform, expected in paths.items():
-        group = files[platform]
-        if not isinstance(group, dict) or set(group) != set(expected):
+    if isinstance(current, dict) and current.get("schema") == 2:
+        current = parse_public_manifest(data, "RepoTicker")
+        formats = {item["format"] for item in current["files"]} & {"tar.gz", "rpm"}
+        if formats not in (set(), {"tar.gz", "rpm"}):
+            raise ValueError("Invalid existing optional release inventory")
+        order = version_key(current["version"])
+    else:
+        if not isinstance(current, dict) or set(current) != {"schema", "product", "version", "tag", "commit", "files"}:
+            raise ValueError("Invalid existing updater manifest")
+        version = current.get("version")
+        order = version_key(version)
+        if (type(current.get("schema")) is not int or current["schema"] != 1
+                or current.get("product") != "RepoTicker" or current.get("tag") != "v" + version
+                or not isinstance(current.get("commit"), str) or not COMMIT.fullmatch(current["commit"])):
+            raise ValueError("Invalid existing updater manifest identity")
+        files = current.get("files")
+        if not isinstance(files, dict) or set(files) != {"linux", "windows"}:
             raise ValueError("Invalid existing updater manifest files")
-        for name, relative in expected.items():
-            item = group[name]
-            if (not isinstance(item, dict) or set(item) != {"url", "sha256", "size"}
-                    or item["url"] != BASE + relative
-                    or not isinstance(item["sha256"], str)
-                    or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
-                    or type(item["size"]) is not int or not 0 < item["size"] <= 350 * 1024 * 1024):
-                raise ValueError("Invalid existing updater manifest file identity")
+        paths = {
+            "linux": {"deb": f"linux/repoticker_{version}_amd64.deb",
+                      "appimage": f"linux/RepoTicker-{version}-linux-x64.AppImage"},
+            "windows": {"installer": f"windows/RepoTicker-Setup-{version}-win-x64.exe"},
+        }
+        for platform, expected in paths.items():
+            group = files[platform]
+            if not isinstance(group, dict) or set(group) != set(expected):
+                raise ValueError("Invalid existing updater manifest files")
+            for name, relative in expected.items():
+                item = group[name]
+                if (not isinstance(item, dict) or set(item) != {"url", "sha256", "size"}
+                        or item["url"] != BASE + relative
+                        or not isinstance(item["sha256"], str)
+                        or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
+                        or type(item["size"]) is not int or not 0 < item["size"] <= 350 * 1024 * 1024):
+                    raise ValueError("Invalid existing updater manifest file identity")
     wanted = version_key(candidate["version"])
     if order > wanted:
         raise ValueError("Refusing to roll back a newer updater version")
     if order == wanted:
+        if current.get("schema") != 2:
+            raise ValueError("Refusing to rewrite accepted legacy updater manifest")
         if current != candidate:
             raise ValueError("Existing updater version has different source or package bytes")
         return True

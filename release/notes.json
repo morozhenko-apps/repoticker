@@ -1,4 +1,4 @@
 {
-  "version": "1.1.1",
-  "notes": "Repository status updates now appear as each Git operation finishes. Fetch and Safe Sync have clearer progress, refresh and failure feedback. GitHub monitoring retains verified status during temporary outages, handles API limits and inaccessible repositories more reliably, and restores saved Hybrid settings when account discovery is unavailable. Includes security, localization and stability fixes."
+  "version": "1.2.0",
+  "notes": "The GitHub Actions panel now shows job and runner details, including workflow, branch, active step and required labels. Waiting and queued jobs are distinguished, and incomplete activity data is marked unknown. Git synchronization is safer during active operations; account switching, repository discovery and temporary monitoring failures are handled more reliably. Adds Linux TAR.GZ and RPM packages alongside DEB and AppImage."
 }

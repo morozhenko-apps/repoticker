@@ -1,20 +1,43 @@
 import { summarizeRunnerState } from "./runner-state.mjs";
+import { projectJobDetails, MAX_JOB_DETAILS } from "./actions-details.mjs";
 import { githubFailureReason } from "./github-errors.mjs";
 
 /** Read-only GitHub REST collection. Auth stays inside the injected native
  * transport get(path); this module never receives a token or makes a fetch.
  */
 const PAGE_SIZE = 100;
+export const UNFINISHED_RUN_STATUSES = Object.freeze([
+  "queued", "in_progress", "requested", "waiting", "pending"
+]);
 const NAME = /^[a-zA-Z0-9_.-]{1,100}$/;
 
 async function getPages(get, pathForPage, key, maxPages) {
   const all = [];
+  let expectedCount = null;
+  let countConsistent = true;
+  const identities = new Set();
+  let identityConsistent = true;
   for (let page = 1; page <= maxPages; page++) {
     const payload = await get(pathForPage(page));
     if (!payload || !Array.isArray(payload[key]) ||
         payload[key].length > PAGE_SIZE) throw Error("Unexpected GitHub API response");
+    // Native projects total_count explicitly. A missing/malformed provider
+    // count or a change during pagination must not create authoritative zero.
+    if (Object.hasOwn(payload, "total_count")) {
+      const count = payload.total_count;
+      if (!Number.isSafeInteger(count) || count < 0 || (expectedCount !== null && expectedCount !== count)) countConsistent = false;
+      else expectedCount = count;
+    }
+    // Every listing has its own identity set: a run can legitimately move
+    // between different status queries, but a repeated ID within one listing
+    // may hide an omitted row even if the raw length matches total_count.
+    for (const item of payload[key]) {
+      const id = item?.id;
+      if (!Number.isSafeInteger(id) || id <= 0 || identities.has(id)) identityConsistent = false;
+      else identities.add(id);
+    }
     all.push(...payload[key]);
-    if (payload[key].length < PAGE_SIZE) return { items: all, complete: true };
+    if (payload[key].length < PAGE_SIZE) return { items: all, complete: countConsistent && identityConsistent && (expectedCount === null || expectedCount === all.length) };
   }
   return { items: all, complete: false };
 }
@@ -129,11 +152,13 @@ export async function collectRunnerState({
 
   const results = needTasks ? await boundedMap(selectedRepos, concurrency, async repository => {
     const jobs = [];
+    const details = [];
+    let truncated = false;
     let complete = true;
     let reason = null;
     try {
       const runIds = new Set();
-      for (const status of ["queued", "in_progress"]) {
+      for (const status of UNFINISHED_RUN_STATUSES) {
         const page = await getPages(
           limitedGet,
           number => "/repos/" + repository + "/actions/runs?status=" + status +
@@ -148,22 +173,52 @@ export async function collectRunnerState({
       }
       const selectedIds = [...runIds].slice(0, maxActiveRunsPerRepo);
       if (runIds.size > maxActiveRunsPerRepo) complete = false;
-      const pages = await boundedMap(selectedIds, concurrency, runId => getPages(
+      const pages = await boundedMap(selectedIds, concurrency, async runId => ({ runId, page: await getPages(
         limitedGet,
         number => "/repos/" + repository + "/actions/runs/" + runId +
           "/jobs?filter=latest&per_page=100&page=" + number,
         "jobs", maxJobPages
-      ));
-      for (const page of pages) {
+      ) }));
+      for (const { runId, page } of pages) {
         if (!page.complete) complete = false;
-        jobs.push(...page.items);
+        for (const job of page.items) {
+          if (job?.detail?.run_id != null && job.detail.run_id !== runId) {
+            complete = false;
+            continue;
+          }
+          if (job && typeof job === "object" && !Array.isArray(job)) {
+            const { detail, html_url, ...summaryJob } = job;
+            jobs.push(summaryJob);
+            if (job.status !== "completed") {
+              const projected = projectJobDetails(job, repository, runId);
+              if (projected && details.length < MAX_JOB_DETAILS) details.push(projected);
+              else if (projected) truncated = true;
+            }
+          } else jobs.push(job);
+        }
       }
     } catch (error) {
       complete = false;
       reason = githubFailureReason(error);
     }
-    return { repository, jobs, complete, reason };
+    return { repository, jobs, details, truncated, complete, reason };
   }) : [];
+  // Every run is fetched once; a job ID can belong to only one
+  // listing. Do not let identical summary rows hide contradictory
+  // ownership across runs or repositories. Keep the observed deduplication
+  // in the summary, but invalidate completeness for each affected scope.
+  const jobOwners = new Map();
+  for (const result of results) {
+    for (const job of result.jobs) {
+      const id = job?.id;
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      const previous = jobOwners.get(id);
+      if (previous) {
+        previous.complete = false;
+        result.complete = false;
+      } else jobOwners.set(id, result);
+    }
+  }
   for (const result of results) {
     if (!result.complete) errors.push({
       scope: result.repository, reason: result.reason ?? "incomplete",
@@ -184,8 +239,11 @@ export async function collectRunnerState({
       : priorTaskState?.coverage?.jobs === true,
     checkedAt,
   });
+  const availableDetails = needTasks ? results.flatMap(item => item.details) : (priorTaskState?.detailJobs ?? []);
   return {
     ...summary,
+    detailJobs: availableDetails.slice(0, MAX_JOB_DETAILS),
+    detailJobsTruncated: needTasks ? availableDetails.length > MAX_JOB_DETAILS || results.some(item => item.truncated) : priorTaskState?.detailJobsTruncated === true,
     scope: { organization: org, repositories: selectedRepos },
     errors,
     checkedAtRunners: needRunners

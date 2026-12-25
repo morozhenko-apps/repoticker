@@ -106,8 +106,11 @@ async function popupFixture(id, options = {}) {
           }
         }
       },
-      event: {
-        async listen(name, callback) { handlers.set(name, callback); }
+      event: options.missingListen ? {} : {
+        async listen(name, callback) {
+          if (options.deferredListen && name === "repoticker-monitor-updated") await options.deferredListen;
+          handlers.set(name, callback);
+        }
       }
     }
   };
@@ -121,6 +124,8 @@ async function popupFixture(id, options = {}) {
       module, content, title, calls,
       text: () => textOf(content),
       setScope(next) { scope = next; },
+      nextSnapshot(next) { snapshotReplies.push(next); },
+      applyKind(next) { window.__repotickerSetHoverKind(next); },
       setSnapshot(next) { snapshot = next; },
       setKind(next) { kind = next; },
       setFailMonitor(value) { failMonitor = value; },
@@ -350,5 +355,115 @@ test("Mode B: a delayed old locale reply cannot override the later config event"
     assert.equal(ui.language, "ru");
     assert.match(ui.title.textContent, /Задачи/);
     assert.equal(ui.calls.some(([name]) => name === "get_snapshot"), false);
+  } finally { ui.restore(); }
+});
+
+test("Given a failed monitor read, changing hover kind cannot restore the old snapshot", async () => {
+  const ui = await popupFixture("failure-kind", {
+    kind: "tasks", scope: "team", snapshot: state("team", 9, 3)
+  });
+  try {
+    assert.equal(ui.title.textContent, "Tasks · Running 9 / Queued 3");
+    ui.setFailMonitor(true);
+    await ui.emit("repoticker-monitor-updated");
+    ui.setKind("runners");
+    ui.applyKind("runners");
+    await tick(); await tick();
+    assert.equal(ui.title.textContent, "Status unavailable");
+    assert.doesNotMatch(ui.text(), /Busy 0|Idle 1|Running 9/);
+    ui.setFailMonitor(false);
+    ui.setSnapshot(state("team", 2, 1));
+    ui.setKind("tasks");
+    await ui.emit("repoticker-monitor-updated");
+    assert.equal(ui.title.textContent, "Tasks · Running 2 / Queued 1");
+  } finally { ui.restore(); }
+});
+
+test("Given a failed monitor read, late prior billing cannot re-publish trusted-looking data", async () => {
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  const ui = await popupFixture("failure-billing", {
+    kind: "billing", scope: "team", snapshot: state("team", 5),
+    githubGet: async path => {
+      if (path === "/orgs/team") return { login: "team", plan: { name: "team" } };
+      if (path.startsWith("/organizations/team/")) return delayed;
+      if (path === "/user") return { login: "fixture-user", plan: { name: "free" } };
+      return { usageItems: [] };
+    }
+  });
+  try {
+    assert.ok(ui.calls.some(([name, args]) => name === "github_api_get" && args.path.startsWith("/organizations/team/")));
+    ui.setFailMonitor(true);
+    await ui.emit("repoticker-monitor-updated");
+    assert.equal(ui.title.textContent, "Status unavailable");
+    release({ usageItems: [{ sku: "actions_linux", grossQuantity: 987 }] });
+    await tick(); await tick();
+    assert.equal(ui.title.textContent, "Status unavailable");
+    assert.doesNotMatch(ui.text(), /987/);
+  } finally { ui.restore(); }
+});
+
+test("Given missing event permissions, initial read cannot claim current monitoring", async () => {
+  const ui = await popupFixture("listen-missing", {
+    missingListen: true, kind: "tasks", scope: "team", snapshot: state("team", 9)
+  });
+  try {
+    assert.equal(ui.title.textContent, "Status unavailable");
+    assert.match(ui.text(), /updates are unavailable/);
+    assert.doesNotMatch(ui.text(), /Running 9/);
+    ui.applyKind("runners");
+    await tick(); await tick();
+    assert.equal(ui.title.textContent, "Status unavailable");
+  } finally { ui.restore(); }
+});
+
+test("Given late subscription rejection, already pending billing cannot repaint the unavailable state", async () => {
+  let rejectListen;
+  const deferredListen = new Promise((_, reject) => { rejectListen = reject; });
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  const ui = await popupFixture("listen-rejected", {
+    deferredListen, kind: "billing", scope: "team", snapshot: state("team", 5),
+    githubGet: async path => {
+      if (path === "/orgs/team") return { login: "team", plan: { name: "team" } };
+      if (path.startsWith("/organizations/team/")) return delayed;
+      if (path === "/user") return { login: "fixture-user", plan: { name: "free" } };
+      return { usageItems: [] };
+    }
+  });
+  try {
+    rejectListen(Error("SYNTHETIC_LISTENER_ERROR"));
+    await tick(); await tick();
+    assert.equal(ui.title.textContent, "Status unavailable");
+    release({ usageItems: [{ sku: "actions_linux", grossQuantity: 987 }] });
+    await tick(); await tick();
+    assert.equal(ui.title.textContent, "Status unavailable");
+    assert.doesNotMatch(ui.text(), /987|SYNTHETIC_LISTENER_ERROR/);
+  } finally { ui.restore(); }
+});
+
+test("Given scope change with a deferred snapshot, old billing is hidden before the new reply", async () => {
+  const githubGet = async path => {
+    if (path === "/orgs/team-old" || path === "/orgs/team-new") return { login: path.split("/").at(-1), plan: { name: "team" } };
+    if (path.startsWith("/organizations/team-old/")) return { usageItems: [{ sku: "actions_linux", grossQuantity: 987 }] };
+    if (path.startsWith("/organizations/team-new/")) return { usageItems: [{ sku: "actions_linux", grossQuantity: 222 }] };
+    if (path === "/user") return { login: "fixture-user", plan: { name: "free" } };
+    return { usageItems: [] };
+  };
+  const ui = await popupFixture("scope-pending", {
+    kind: "billing", scope: "team-old", snapshot: state("team-old", 5), githubGet
+  });
+  try {
+    assert.match(ui.text(), /987/);
+    let release;
+    ui.setScope("team-new");
+    ui.nextSnapshot(new Promise(resolve => { release = resolve; }));
+    const changed = ui.emit("repoticker-github-scope-changed");
+    await tick(); await tick();
+    assert.doesNotMatch(ui.text(), /987/);
+    release(state("team-new", 2));
+    await changed;
+    await tick(); await tick();
+    assert.match(ui.text(), /222/);
   } finally { ui.restore(); }
 });

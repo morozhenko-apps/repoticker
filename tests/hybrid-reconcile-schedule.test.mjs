@@ -9,7 +9,7 @@ const settle = async () => {
 };
 
 function harness({ initialPhase = "polling", nativePhaseRead = null,
-  resultFactory = null, nativeCooldownSeconds = 0,
+  resultFactory = null, nativeCooldownSeconds = 0, nativeIntervalSeconds = 0,
   nativePublish = null } = {}) {
   const events = new Map();
   const calls = [];
@@ -42,6 +42,7 @@ function harness({ initialPhase = "polling", nativePhaseRead = null,
       case "github_monitor_publish":
         return nativePublish ? nativePublish(args) : null;
       case "github_api_cooldown_seconds": return nativeCooldownSeconds;
+      case "github_api_monitor_interval_seconds": return nativeIntervalSeconds;
       default: throw Error("Unexpected IPC: " + command);
     }
   };
@@ -365,4 +366,113 @@ test("Given the old native publication rejects after disconnect When the queue d
   assert.ok(app.calls.every(({ command }) =>
     !["run_git_operation", "fetch_all", "safe_pull", "safe_push", "ci_run_notify"].includes(command)),
   "An auth event must never trigger Git operations or notifications");
+});
+
+test("Given a queued automatic relay hint When the current response establishes a provider budget Then the hint waits for the budget and remains pending", async () => {
+  let finish;
+  let attempt = 0;
+  const state = {
+    scope: { organization: "team", repositories: ["team/repo"] },
+    coverage: { jobs: true, runners: true },
+    counts: { running: 1, queued: 0, busy: 0, idle: 1 },
+    errors: []
+  };
+  const success = { state, repositoryCount: 1, failure: null, reason: null };
+  const app = harness({
+    initialPhase: "online", nativeIntervalSeconds: 180,
+    resultFactory: () => ++attempt === 1
+      ? new Promise(resolve => { finish = resolve; }) : success
+  });
+  await app.ready();
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all"]);
+  finish(success);
+  await app.ready();
+  assert.deepEqual(app.kinds(), ["all"], "A queued automatic hint must retain its budget restriction");
+  await app.tick(179_999);
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "all"], "The deferred task hint and due runners share a single full reconciliation");
+});
+
+test("Given a known provider budget When a task hint arrives before its boundary Then retain the hint until the next eligible tick", async () => {
+  const app = harness({ initialPhase: "online", nativeIntervalSeconds: 180 });
+  await app.ready();
+  app.clock.ms += 10_000;
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.tick(169_999);
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "all"], "The hint must not be discarded in favor of a runners-only refresh");
+  await app.tick(179_999);
+  assert.deepEqual(app.kinds(), ["all", "all"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "all", "runners"], "A delivered hint does not create permanent extra polling");
+});
+
+test("Given a deferred task hint When the owner explicitly refreshes runners Then only the manual scope bypasses the adaptive budget", async () => {
+  const app = harness({ initialPhase: "online", nativeIntervalSeconds: 180 });
+  await app.ready();
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.refresh(true, "runners");
+  assert.deepEqual(app.kinds(), ["all", "runners"]);
+  await app.tick(180_000);
+  assert.deepEqual(app.kinds(), ["all", "runners", "all"]);
+});
+
+test("Given an old-scope deferred hint When authorization scope changes Then the new scope does not inherit the hint", async () => {
+  const app = harness({ initialPhase: "online", nativeIntervalSeconds: 180 });
+  await app.ready();
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.scopeChanged();
+  assert.deepEqual(app.kinds(), ["all", "all"]);
+  await app.tick(180_000);
+  assert.deepEqual(app.kinds(), ["all", "all", "runners"]);
+});
+
+test("Given task hints arrive at each provider budget boundary When runners are also due Then run one full read without starving runners", async () => {
+  const app = harness({ initialPhase: "online", nativeIntervalSeconds: 180 });
+  await app.ready();
+  for (let i = 0; i < 3; i++) {
+    app.clock.ms += 180_000;
+    await app.hint("tasks");
+    await app.tick(0);
+  }
+  assert.deepEqual(app.kinds(), ["all", "all", "all", "all"],
+    "The first eligible request covers both groups; the timer cannot consume a second budget slot");
+});
+
+test("Given a deferred full hint When a fresh task hint reaches the budget boundary first Then the full hint is not starved", async () => {
+  const app = harness({ initialPhase: "online", nativeIntervalSeconds: 180 });
+  await app.ready();
+  await app.hint("all");
+  assert.deepEqual(app.kinds(), ["all"]);
+  app.clock.ms += 180_000;
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all", "all"]);
+  await app.tick(0);
+  assert.deepEqual(app.kinds(), ["all", "all"]);
+});
+
+test("Given a relay hint during a provider cooldown When the exact cooldown expires Then recover once without an early REST read", async () => {
+  let attempt = 0;
+  const app = harness({
+    initialPhase: "online", nativeCooldownSeconds: 240,
+    resultFactory: () => ++attempt === 1
+      ? { state: null, repositoryCount: 1, failure: "rate_limited", reason: "Rate limited" }
+      : { state: { scope: { organization: "team", repositories: ["team/repo"] },
+          coverage: { jobs: true, runners: true }, counts: { running: 1, queued: 0 }, errors: [] },
+          repositoryCount: 1, failure: null, reason: null }
+  });
+  await app.ready();
+  await app.hint("tasks");
+  await app.tick(239_999);
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "all"]);
+  await app.tick(120_000);
+  assert.deepEqual(app.kinds(), ["all", "all", "runners"]);
 });

@@ -10,6 +10,61 @@ RepoTicker v1.1.1 was published on 13 December 2026 from the approved `main` rel
 
 The distribution contains a Linux DEB package, Linux AppImage and Windows NSIS installer. The Windows installer is **not code-signed**. Downloadable binaries are hosted in the product distribution rather than attached to the GitHub Release. Verify the published SHA-256 hash before installing.
 
+## Native AppStream metadata
+
+The next candidate includes one upstream `com.morozhenko.repoticker.metainfo.xml` for native software-center discovery. Keep the existing application ID, `repoticker.desktop`, executable and truthful tray-led interaction. The release version bump must also add its truthful AppStream release entry. Keep the candidate version, latest AppStream entry, Cargo lock and release notes aligned; bundle fixtures must use the current candidate version, not a previously published version. Validate the component offline, include identical metadata in DEB/AppImage and propagate its exact bytes and mode into the derived archive, RPM and eligible channel recipes. The previous published package and hash remain unchanged; compatibility checks for previously frozen artifacts continue to admit their exact historical inventory. Do not enable a new store or reinterpret the package format as a Flathub submission.
+
+## Linux archive candidate
+
+The existing unpublished Linux acceptance job may package a TAR.GZ candidate
+from the exact checksum-verified DEB payload, without compiling a second
+application. Keep its executable, desktop file, icon and Tauri GStreamer
+plugin unchanged, with the original license, NOTICE and a rootless launcher. Verify
+architecture, package identity, explicit payload allowlist, executable modes,
+and a deterministic archive/checksum. The archive requires compatible system
+libraries; it is not an AppImage and does not install those dependencies or
+register an automatically managed system package. Its desktop file is supplied
+for future recipe-based installation, not automatically registered by the
+launcher. Native launch, data-preserving update and removal must be accepted
+on a supported Linux environment before enabling official delivery. Do not
+change the current public v1 manifest, signed APT, protected release artifact
+set, direct URLs or store submissions in this candidate stage.
+
+The shared native RPM transaction gate uses the official Fedora 45 Linux amd64 image pinned by manifest digest. The old immutable image became unavailable before the transaction could start; the replacement official manifest and config identity were independently verified. Keep the existing Fedora major, signatures, RPM checks and separate Tumbleweed gate. This is a runner prerequisite repair, not proof of package installation. See [Security's distribution plan](https://github.com/morozhenko-apps/security/blob/dev/plans/DISTRIBUTION.md).
+
+## Linux RPM candidate
+
+The unpublished Linux candidate may derive an amd64 RPM from the same verified
+DEB and TAR.GZ bytes with a standard RPM recipe. Preserve the existing package
+name, application binary, private Tauri plugin path, desktop entry, icon and
+Apache license and NOTICE. Use the same offline package conformance reader and
+fixtures as the other Linux candidate family. Generate ELF dependencies, including symbol-version requirements,
+using RPM's dependency tooling; explicitly require the dynamically loaded tray
+library and GTK/WebKit/layer-shell runtime capabilities. No maintainer scripts,
+privileged installation on the build host or second application compilation.
+Validate the RPM identity, files, modes, dependency metadata, checksums and
+exact original payload. The hosted development candidate job uses pinned Fedora
+45 and openSUSE Tumbleweed containers to check native dependency resolution,
+installation, loader/symbol readback, same-version reinstall and removal.
+Only the verified unsigned local candidate is exempt from a local signature
+check; repository signature checks remain enabled. This does not establish
+graphical launch or a real previous-version update, and cannot authorize
+public download, COPR or OBS recipe submission. Candidate artifacts are retained
+for one day, including verified files when a distro transaction fails. Existing DEB/AppImage, signed
+APT and current public manifest remain unchanged until separate acceptance.
+
+The next authorized forward release uses common public manifest schema 2 with
+exact DEB, AppImage, verified DEB-derived TAR.GZ and RPM, and NSIS installer
+descriptors, including size and SHA-256. The tag release must derive the two
+additional Linux formats from the same validated DEB, verify native RPM
+transactions before its aggregate gate, and transfer all exact names and
+checksums. The publisher admits the full forward inventory and reads back every
+immutable file before changing the pointer; historic schema 1 and schema 2
+without these formats remain read-only, never rewritten at the same version. Legacy pointer admission remains read-only during transition; never
+rewrite accepted same-version metadata. WinGet admission reads both existing
+and new schemas and checks the exact installer descriptor; no store submission
+is enabled by this source migration. TAR.GZ and RPM remain candidates only.
+
 ## Release contract
 
 Release source and packages are immutable. The release workflow accepts a version tag on the exact approved `main` commit, verifies that Cargo and Tauri versions match and builds Linux and Windows packages.
@@ -18,10 +73,37 @@ The protected publisher must verify publicly readable files against their expect
 
 Before an authorized release, prepare the version-bound English user-facing notes in `release/notes.json`: an object with `version` and `notes` (plain text, 1–500 Unicode characters). The tagged version and notes must match; derive changes from the actual delivered product delta and follow [the Release Contract](RELEASE_CONTRACT.md). A retry uses the same input. A missing or invalid file blocks release. Do not retain a manual notes queue.
 
-Both platform builds must succeed before delivery. Use the exact temporary transfer artifact IDs and recheck package digests. The text-only GitHub Release is accepted only after readback confirms the expected tag, title, notes, published non-draft status and absence of binary attachments. If it already exists and matches, do not create or edit it again; conflicting metadata requires reconciliation. Cleanup follows both public distribution verification and GitHub Release acceptance. It deletes only the exact temporary transfer archives and verifies their removal; the public updater manifest is not a temporary file.
+Both platform builds must succeed before delivery. Use the exact temporary transfer artifact IDs and recheck package digests. For future releases, the text-only GitHub Release body contains the exact bounded user notes followed by deterministic version-specific Linux DEB, Linux AppImage, Linux TAR.GZ, Linux RPM and Windows installer links and their SHA-256 sidecars. Link metadata is separate from the 500-character notes limit and uses the canonical artifact filenames. No unsupported platform or mutable latest-download URL is advertised as the tagged version. Readback must confirm the expected tag, title, complete generated body, published non-draft status and absence of binary attachments. Older published notes-only releases remain unchanged; retries use their original tagged source. If it already exists and matches, do not create or edit it again; conflicting metadata requires reconciliation. Cleanup follows both public distribution verification and GitHub Release acceptance. It deletes only the exact temporary transfer archives and verifies their removal; the public updater manifest is not a temporary file.
 
 Before the first distribution write, read the current updater pointer and both APT index representations. Reject a newer version, an equal version with a different source or package identity, and malformed or unverifiable destination state. Bind mutable writes to the exact observed object ETags. A partial publication may complete an older-to-newer transition using the original verified package bytes; do not overwrite immutable versioned files. If the existing signed APT metadata already commits to the selected indexes, verify its signature and reuse its exact bytes. When the updater pointer already identifies this release, require all immutable files and signed APT metadata to match and perform readback without rewriting the accepted distribution. An inconsistent committed release requires reconciliation. No new remote state or signature archive is created. The protected publisher remains the sole authorized writer; the separate flat index objects are not a cross-object transaction.
 
 Keep platform-native and strict quality acceptance separate from source checks. Temporary GitHub Actions transport is public-readable and expires after one day. Upload only the exact distributable files, their checksums and a strictly validated public package descriptor. The aggregate gate freezes both artifact IDs, package SHA-256 values, source revision, version, selected platforms, disabled macOS and finalized notes in an immutable temporary manifest. Verify the manifest digest and package identities before signing or distribution; recheck the same manifest and tagged notes before GitHub metadata delivery. The publisher's verified readback receipt and metadata job result are temporary workflow state. Delete the two package archives and the manifest by exact ID after both deliveries; retries after expiry require provider reconciliation. No private signing keys, credentials, secret-bearing configuration, raw logs or debug files may enter transport. The public updater pointer remains permanent. Source and offline checks do not prove the absence of secrets inside compiled binaries or native acceptance.
 
 Documentation of a published release is separate from confirmation that any website, installation redirect or application update is live. Those external paths must be checked independently.
+
+## Independent COPR preparation
+
+The product-owned `copr-release.yml` accepts an explicit completed protected
+tag release run, verifies the canonical public schema 2 pointer and exact
+published x86-64 TAR.GZ identity, and builds/reads back its source RPM. The
+first stage is read-only except for a one-day Actions artifact containing the
+verified SRPM, checksum and minimal prepared-not-submitted receipt. It cannot
+publish to COPR or modify the primary release, and requires no provider
+credentials. An existing legacy release or a release missing the verified
+TAR.GZ must be refused, not reconstructed from a development candidate.
+
+The separately protected first writer is manual and disabled by default. It
+requires the reviewed main ref, explicit first-submit selection, an enabled
+submission switch and the protected COPR environment. It consumes only the
+exact prepared artifact ID and SRPM SHA, rechecks current release provenance and
+an empty exact provider project, sends once and reads back the build identity.
+An ambiguous submission is never retried automatically. The independent
+read-only status step reports missing, pending, failed, built-unverified or
+unknown; this is not repository visibility. COPR is not an enabled public
+channel until provider repository readback and native acceptance succeed.
+Later automatic dispatch and version updates require the verified first
+submission and explicit version-reconciliation contract. Expect and reconcile each
+enabled store independently against its actual version; a missing workflow,
+failed build or delayed provider acceptance is not implicit success. Preserve
+the verified direct hub and existing signing. See the [common distribution
+contract](https://github.com/morozhenko-apps/security/blob/dev/docs/RELEASE_CONTRACT.md#multi-channel-distribution-and-public-download-metadata).

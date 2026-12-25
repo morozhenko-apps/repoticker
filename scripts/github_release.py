@@ -5,13 +5,17 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from release_assets import TYPES, canonical
+
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 REPOSITORY = "morozhenko-apps/repoticker"
+DOWNLOAD_BASE = "https://download.morozhenko.com/dist/RepoTicker/"
 
 
 def unique_object(pairs):
@@ -44,6 +48,10 @@ class NoRedirect(HTTPRedirectHandler):
         raise ValueError("Unexpected GitHub API redirect")
 
 
+class RequestUnavailable(ValueError):
+    pass
+
+
 def api(token, method, suffix, payload=None):
     if not token:
         raise ValueError("Missing GitHub release token")
@@ -64,15 +72,34 @@ def api(token, method, suffix, payload=None):
     except HTTPError as error:
         if method == "GET" and error.code == 404:
             return None
-        raise ValueError(f"GitHub release request failed (HTTP {error.code})") from None
+        error_type = RequestUnavailable if error.code in (408, 429, 500, 502, 503, 504) else ValueError
+        raise error_type(f"GitHub release request failed (HTTP {error.code})") from None
     except (URLError, TimeoutError, OSError):
-        raise ValueError("GitHub release request failed; reconcile before retry") from None
+        raise RequestUnavailable("GitHub release request failed; reconcile before retry") from None
     if status != (201 if method == "POST" else 200) or len(raw) > 1024 * 1024:
         raise ValueError("Unexpected GitHub release response")
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(data, dict):
         raise ValueError("Invalid GitHub release response")
     return data
+
+
+def release_body(version, notes):
+    """Render fixed download links separately from bounded user notes."""
+    if not VERSION.fullmatch(version):
+        raise ValueError("Invalid version")
+    links = []
+    labels = {".deb": "Linux DEB (amd64)", ".AppImage": "Linux AppImage (x64)",
+              ".tar.gz": "Linux TAR.GZ (x64)", ".rpm": "Linux RPM (x86_64)",
+              ".exe": "Windows installer (x64, unsigned)"}
+    for platform in ("linux", "windows"):
+        for ext in TYPES[platform]:
+            url = DOWNLOAD_BASE + platform + "/" + canonical(version, platform, ext)
+            links.append(f"- [{labels[ext]}]({url}) ([SHA-256]({url}.sha256))")
+    return notes + "\n\n## Downloads\n\n" + "\n".join(links) + (
+        "\n\nVerify the SHA-256 checksum before installing. "
+        "[Installation and updates](https://morozhenko.com/en/repoticker/)."
+    )
 
 
 def matches(data, tag, title, notes):
@@ -89,20 +116,33 @@ def reconcile(version, revision, notes, request):
         raise ValueError("Invalid frozen release identity")
     tag = "v" + version
     title = "RepoTicker " + tag
+    notes = release_body(version, notes)
     endpoint = "/releases/tags/" + tag
     existing = request("GET", endpoint)
     if existing is not None:
         matches(existing, tag, title, notes)
         return "existing"
-    # No update or overwrite of an existing release. An uncertain create
-    # fails closed; the next invocation starts with an authoritative GET.
-    request("POST", "/releases", {
-        "tag_name": tag, "target_commitish": revision, "name": title,
-        "body": notes, "draft": False, "prerelease": False,
-        "generate_release_notes": False,
-    })
-    matches(request("GET", endpoint), tag, title, notes)
-    return "created"
+    # Never replay a mutation after an uncertain response.
+    try:
+        request("POST", "/releases", {
+            "tag_name": tag, "target_commitish": revision, "name": title,
+            "body": notes, "draft": False, "prerelease": False,
+            "generate_release_notes": False,
+        })
+    except (ValueError, OSError):
+        # Even a failed response may follow an accepted write.
+        pass
+    for attempt in range(5):
+        try:
+            observed = request("GET", endpoint)
+        except RequestUnavailable:
+            observed = None
+        if observed is not None:
+            matches(observed, tag, title, notes)
+            return "created"
+        if attempt < 4:
+            time.sleep(3)
+    raise ValueError("GitHub release creation readback not confirmed")
 
 
 def main():
@@ -124,8 +164,12 @@ def main():
                 raise ValueError("Missing release identity or authorization")
             reconcile(args.version, args.revision, notes,
                       lambda method, endpoint, payload=None: api(token, method, endpoint, payload))
-    except (OSError, UnicodeError, ValueError, TypeError):
-        parser.exit(2, "GitHub release metadata validation or reconciliation failed.\n")
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        safe = {"GitHub release creation readback not confirmed",
+                "Conflicting or unverified GitHub Release metadata",
+                "GitHub release request failed; reconcile before retry"}
+        detail = str(error) if str(error) in safe else "Invalid input or provider response"
+        parser.exit(2, f"GitHub release metadata reconciliation failed: {detail}.\n")
     print("RepoTicker release metadata validated.")
 
 

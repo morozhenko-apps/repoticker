@@ -17,6 +17,80 @@ GitHub Device Flow, token handling, HTTPS requests, response validation, permiss
 Settings separates the GitHub credential from the selected monitoring installation. A complete one-account installation inventory may initialize an absent monitoring scope automatically only for a previously authenticated session; an in-progress new Device Flow remains provisional until Settings OK so Cancel can revoke its new credential. Existing matching scopes are never rewritten on open. Multiple or incomplete inventories cannot be treated as proof of a unique account; an explicit scope change remains a draft until OK. Account data and Disconnect occupy one row; avoid duplicate authorized-status fields. Late inventory responses and failed account writes must not fabricate an active monitoring scope.
 
 
+### Unfinished Actions coverage
+
+The existing authorized account/repository collector queries every documented
+nonterminal workflow-run status (queued, in_progress, requested, waiting,
+pending) on the same read-only repository endpoint. Deduplicate run IDs
+across separate status queries before fetching their latest jobs. Repeated or
+invalid identities within a single paginated listing invalidate completeness,
+even when the raw row count matches the provider total; retain observed rows
+without reporting authoritative totals. The same job ID appearing in two job listings for different run or repository scopes also invalidates task completeness, even if its summary fields agree. An identical observed ID is not a second known job. Count jobs, not runs;
+never invent jobs for a run that has not exposed them. If a status query or
+bounded page is incomplete, job coverage remains unknown without erasing
+independent runner inventory. Increase both existing request-budget estimates
+for the additional status filters; keep the same global concurrency limit,
+ETag cache, backoff and Hybrid reconciliation. Display waiting jobs separately
+from queued and running in the existing task hover, with unknown on incomplete
+coverage. No new account permissions, endpoint family, external service,
+independent polling loop or persistent monitoring data.
+
+### Actions detail drawer
+
+The compact information control also opens a keyboard-accessible detail
+drawer in the existing main WebView; pending hover transitions close before
+opening the drawer. Regular popup expansion remains within the available
+monitor work area when bottom anchoring would move content off-screen.
+The billing hover and independent
+metric refresh actions remain unchanged. The collector uses the same scoped
+job pages and retains bounded job metadata from verified repository/run
+requests. Only display fields (name, workflow, branch, start time, unique
+active step, runner name and required labels) are projected. Derive job
+links from validated repository/run/job IDs, not provider URLs; use the
+existing native GitHub Actions link allowlist. Keep detail data in the
+authorized main view, not the shared hover cache, and clear it immediately
+on scope or authorization changes. Preserve independent runner/job coverage
+and verification times; mark incomplete and stale results explicitly, never
+assert an unknown assignment, queue position or scheduling cause. Elapsed
+time is measured at the checked snapshot; hosted labels are a classification
+hint, not proof of scheduling. Recognize only exact standard labels documented
+by [GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+not arbitrary runner names that resemble an OS image. Maintain the bounded
+label catalog with provider documentation; known self-hosted runner identity
+or an explicit self-hosted label takes precedence, and all other labels remain
+unclassified. Bound display rows and explicitly report
+truncation. There is no new network route, write permission, window capability,
+background poll, storage, or diagnostic payload.
+
+Both Monitor and Settings reject a repository inventory page with a missing
+or non-string projected repository identity. Such a page cannot prove an
+empty or exhaustive scope, even when other rows match an explicit selection.
+Continue filtering unsupported string identities and never request an
+unverified repository.
+
+Settings installation and repository pagination belongs to its current
+authorization/owner generation. Once that generation is invalidated,
+discard the in-flight response and stop before requesting another page.
+A new owner cannot reuse an old installation identifier or tentative
+repository inventory. The active bounded page limits and persisted-draft
+semantics are unchanged.
+
+Each Monitor refresh uses the same generation boundary for every REST
+request, including inventory, active jobs and completed CI observations.
+An invalidated refresh may finish an already dispatched native request,
+but must discard its response and never dispatch a further REST request.
+The replacement refresh independently resolves the current authorization
+and scope. Existing global API cooldown and page limits remain unchanged.
+
+The detached monitor popup invalidates its old snapshot and pending billing
+generation immediately on authorization/scope changes or failed monitor
+reads. No old hover selection or late billing response may restore the
+unverified presentation. Recover a lost snapshot only through the current
+lightweight native account scope and status reads. Missing or rejected
+required event subscriptions leave the popup unavailable until a new
+WebView initializes; do not convert monitoring failure to disconnected or
+zero usage.
+
 ## Relay authorization scope
 
 The operator's `ALLOWED_REPOSITORIES` secret accepts exact GitHub

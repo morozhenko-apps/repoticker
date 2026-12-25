@@ -169,7 +169,15 @@ fn valid_path(requested: &str) -> bool {
                         .is_ok_and(|n| (1..=PAGE_CAP).contains(&n)) => {}
             "status"
                 if route == 3
-                    && (value == "queued" || value == "in_progress" || value == "completed") => {}
+                    && matches!(
+                        value.as_ref(),
+                        "queued"
+                            | "in_progress"
+                            | "requested"
+                            | "waiting"
+                            | "pending"
+                            | "completed"
+                    ) => {}
             "filter" if route == 4 && value == "latest" => {}
             "year"
                 if route == 5
@@ -223,6 +231,48 @@ fn project_billing(value: Value) -> Result<Value, String> {
 
 /// Keep fields needed for the already-tested pure JS collector. This is a
 /// deliberate API response projection, not arbitrary GitHub account data.
+fn bounded_job_text(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).filter(|text| {
+        !text.trim().is_empty()
+            && text.len() <= 512
+            && !text.chars().any(|ch| {
+                ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+    })
+}
+
+fn project_job_detail(item: &Value) -> Value {
+    // A job's complete steps, logs, runner group and provider URL are not
+    // needed. A unique active step is evidence; multiple active steps are unknown.
+    let current_step = item
+        .get("steps")
+        .and_then(Value::as_array)
+        .and_then(|steps| {
+            if steps.len() > 2000 {
+                return None;
+            }
+            let mut active = steps
+                .iter()
+                .filter(|step| step.get("status").and_then(Value::as_str) == Some("in_progress"));
+            let name = active
+                .next()
+                .and_then(|step| bounded_job_text(step.get("name")));
+            if active.next().is_some() {
+                None
+            } else {
+                name
+            }
+        });
+    json!({
+        "run_id": item.get("run_id").and_then(Value::as_u64).filter(|id| *id > 0 && *id <= 9_007_199_254_740_991),
+        "workflow_name": bounded_job_text(item.get("workflow_name")),
+        "head_branch": bounded_job_text(item.get("head_branch")),
+        "runner_name": bounded_job_text(item.get("runner_name")),
+        "started_at": bounded_job_text(item.get("started_at")).filter(|value| valid_utc_second_timestamp(value)),
+        "current_step": current_step
+    })
+}
+
 fn project(path: &str, value: Value) -> Result<Value, String> {
     if let Some(org) = path.strip_prefix("/orgs/") {
         if valid_name(org) && !org.contains('/') {
@@ -343,7 +393,7 @@ fn project(path: &str, value: Value) -> Result<Value, String> {
             "jobs" => json!({
                 "id": item.get("id"), "name": item.get("name"),
                 "status": item.get("status"), "runner_id": item.get("runner_id"),
-                "labels": item.get("labels"), "html_url": item.get("html_url")
+                "labels": item.get("labels"), "detail": project_job_detail(item)
             }),
             _ => json!({ "id": item.get("id") }),
         })
@@ -499,6 +549,9 @@ mod tests {
             "/user/installations/123/repositories?per_page=100&page=2",
             "/orgs/team-apps/actions/runners?per_page=100&page=1",
             "/repos/team-apps/tool/actions/runs?status=queued&per_page=100&page=1",
+            "/repos/team-apps/tool/actions/runs?status=requested&per_page=100&page=1",
+            "/repos/team-apps/tool/actions/runs?status=waiting&per_page=100&page=1",
+            "/repos/team-apps/tool/actions/runs?status=pending&per_page=100&page=1",
             "/repos/team-apps/tool/actions/runs?status=completed&per_page=100&page=1",
             "/repos/team-apps/tool/actions/runs/123/jobs?filter=latest&per_page=100&page=1",
         ] {
@@ -571,6 +624,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(active["workflow_runs"][0], json!({"id": 123}));
+    }
+
+    #[test]
+    fn job_detail_projection_bounds_and_selects_only_unique_active_step() {
+        let path = "/repos/example/project/actions/runs/10/jobs?filter=latest&per_page=100&page=1";
+        let item = json!({"id": 20, "run_id": 10, "status": "in_progress", "name": "job",
+            "workflow_name": "CI", "head_branch": "dev", "runner_name": "worker", "started_at": "2026-10-24T18:30:00Z",
+            "html_url": "https://example.test/unsafe", "runner_group_name": "excluded", "steps": [
+                {"name":"past", "status":"completed", "raw":"excluded"},
+                {"name":"test", "status":"in_progress", "raw":"excluded"}]});
+        let projected = project(path, json!({"jobs":[item.clone()]})).unwrap();
+        let job = &projected["jobs"][0];
+        assert_eq!(
+            job["detail"],
+            json!({"run_id":10,"workflow_name":"CI","head_branch":"dev","runner_name":"worker","started_at":"2026-10-24T18:30:00Z","current_step":"test"})
+        );
+        assert!(job.get("html_url").is_none());
+        assert!(job.get("steps").is_none());
+        assert!(!projected.to_string().contains("excluded"));
+        let mut malformed = item;
+        malformed["workflow_name"] = json!("x".repeat(513));
+        malformed["head_branch"] = json!("bad\nline");
+        malformed["started_at"] = json!("2026-02-31T12:00:00Z");
+        malformed["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"another","status":"in_progress"}));
+        let result = project(path, json!({"jobs":[malformed]})).unwrap();
+        for field in ["workflow_name", "head_branch", "started_at", "current_step"] {
+            assert!(result["jobs"][0]["detail"][field].is_null(), "{field}");
+        }
     }
 
     #[test]

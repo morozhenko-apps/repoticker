@@ -363,7 +363,10 @@ function renderRepoChoices() {
 
 async function refreshRepoInventory() {
   const revision = ++repoInventoryRevision;
-  const id = availableAccounts.get(selectedScope);
+  const scope = selectedScope;
+  const id = availableAccounts.get(scope);
+  const isCurrent = () => revision === repoInventoryRevision && githubConnected &&
+    sameGithubIdentity(selectedScope, scope) && availableAccounts.get(selectedScope) === id;
   const panel = byId("github-repo-controls");
   panel.hidden = !githubConnected || !id || !selectedScope;
   repoInventory = [];
@@ -375,8 +378,10 @@ async function refreshRepoInventory() {
     const all = new Set();
     let complete = false;
     for (let page = 1; page <= 10; page++) {
+      if (!isCurrent()) return;
       const payload = await invoke("github_api_get", { path:
         "/user/installations/" + id + "/repositories?per_page=100&page=" + page });
+      if (!isCurrent()) return;
       if (!Array.isArray(payload?.repositories) ||
           payload.repositories.length > 100) throw Error("Invalid repository list");
       for (const item of payload.repositories) {
@@ -386,7 +391,7 @@ async function refreshRepoInventory() {
         if (typeof name !== "string") throw Error("Invalid repository list");
         const parts = name.split("/");
         if (parts.length === 2 &&
-            parts[0].toLowerCase() === selectedScope.toLowerCase() &&
+            parts[0].toLowerCase() === scope.toLowerCase() &&
             validRepoName(parts[1])) all.add(name);
       }
       if (payload.repositories.length < 100) {
@@ -394,12 +399,12 @@ async function refreshRepoInventory() {
         break;
       }
     }
-    if (revision !== repoInventoryRevision) return;
+    if (!isCurrent()) return;
     repoInventory = [...all].sort((a, b) => a.localeCompare(b));
     repoInventoryComplete = complete;
     repoInventoryReady = true;
   } catch {
-    if (revision !== repoInventoryRevision) return;
+    if (!isCurrent()) return;
     // Never erase a previously saved selection due to network failure.
     repoInventoryReady = false;
   }
@@ -436,6 +441,7 @@ function clearMonitorScopes() {
 
 async function refreshMonitorScopes() {
   const revision = ++monitorScopesRevision;
+  const isCurrent = () => revision === monitorScopesRevision && githubConnected;
   const row = byId("github-monitor-scope-row");
   row.hidden = !githubConnected;
   if (!githubConnected) {
@@ -455,9 +461,14 @@ async function refreshMonitorScopes() {
     // by Settings and the background monitor; never assume page 1 is all.
     const [config, inventory] = await Promise.all([
       invoke("get_monitor_scope"),
-      listAvailableInstallations(path => invoke("github_api_get", { path }))
+      listAvailableInstallations(async path => {
+        if (!isCurrent()) throw Error("Stale installation inventory");
+        const response = await invoke("github_api_get", { path });
+        if (!isCurrent()) throw Error("Stale installation inventory");
+        return response;
+      })
     ]);
-    if (revision !== monitorScopesRevision || !githubConnected) return;
+    if (!isCurrent()) return;
     traceStartup("settings.installations_ready");
     const select = byId("github-monitor-scope");
     select.dir = "ltr"; // Account identifiers are not translated UI strings.
@@ -481,11 +492,11 @@ async function refreshMonitorScopes() {
         !githubStartedHere && !disconnectPending) {
       try {
         await invoke("github_set_monitor_org", { org: accounts[0], repositories: [] });
-        if (revision !== monitorScopesRevision || !githubConnected) return;
+        if (!isCurrent()) return;
         githubScopeAtOpen = accounts[0];
         selectedScope = accounts[0];
       } catch {
-        if (revision !== monitorScopesRevision || !githubConnected) return;
+        if (!isCurrent()) return;
         // Failed auto-initialization must stay retryable through explicit OK.
         githubScopeTouched = true;
         githubMessage("Cannot save GitHub monitoring account.", true);
@@ -514,10 +525,10 @@ async function refreshMonitorScopes() {
     if (!inventory.complete) githubMessage(
       "GitHub installation list incomplete. Some accounts may be unavailable.", true);
     await refreshRepoInventory();
-    if (revision !== monitorScopesRevision || !githubConnected) return;
+    if (!isCurrent()) return;
     updateApply();
   } catch {
-    if (revision !== monitorScopesRevision || !githubConnected) return;
+    if (!isCurrent()) return;
     githubMessage("GitHub authorized; cannot list available installations.", true);
     updateApply();
   }
@@ -571,8 +582,8 @@ function startGithubStatusUpdates() {
         stopGithubStatusUpdates();
         await refreshGithub();
       }
-    } catch (error) {
-      githubMessage(String(error), true);
+    } catch {
+      githubMessage("GitHub authorization is unavailable.", true);
     } finally {
       githubStatusBusy = false;
     }
@@ -756,7 +767,7 @@ byId("relay-worker-guide-link").addEventListener("click", event => {
 
 byId("github-open-device").addEventListener("click", async () => {
   try { await invoke("github_open_device_page"); }
-  catch (error) { githubMessage(String(error), true); }
+  catch { githubMessage("Cannot open the GitHub authorization page.", true); }
 });
 byId("github-cancel-device").addEventListener("click", async () => {
   ++githubBeginRevision;
@@ -788,6 +799,22 @@ window.__TAURI__?.event?.listen?.("repoticker-github-auth", () => {
   // of truth. This also catches wallet failures after browser approval.
   void refreshGithub();
 });
+
+// Only exact, finite messages from known native/local contracts may cross
+// this display boundary. Arbitrary OS/IPC/provider text is never rendered.
+const PUBLIC_SETTINGS_ERRORS = new Set([
+  "Folder selection unavailable", "Folder path is not a local filesystem path",
+  "Folder path cannot be represented as UTF-8", "Invalid folder name",
+  "You can exclude at most 100 child folder names.", "Unsupported language",
+  "Too many enrolled roots", "Invalid GitHub repository selection.", "Invalid GitHub account.",
+  "System credential store unavailable or locked.",
+  "System autostart registration could not be verified.", "System autostart registration failed.",
+  "Cannot verify system autostart registration.", "Relay cleanup could not be verified.",
+]);
+function settingsFailure(error, fallback) {
+  const value = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  return PUBLIC_SETTINGS_ERRORS.has(value) ? value : fallback;
+}
 
 function message(text, error = false) {
   lastFormText = String(text);
@@ -1098,7 +1125,7 @@ byId("browse-root").addEventListener("click", async () => {
       message("");
     }
   } catch (error) {
-    message(String(error), true);
+    message(settingsFailure(error, "Folder selection unavailable"), true);
   } finally {
     rootBrowsePending = false;
     byId("browse-root").disabled = false;
@@ -1131,7 +1158,7 @@ byId("browse-ignored-child").addEventListener("click", async () => {
       message("");
     }
   } catch (error) {
-    message(String(error), true);
+    message(settingsFailure(error, "Folder selection unavailable"), true);
   } finally {
     ignoredBrowsePending = false;
     byId("browse-ignored-child").disabled = false;
@@ -1225,17 +1252,22 @@ const cancelSettings = async () => {
   ++githubBeginRevision;
   githubStarting = false;
   saving = true;
+  let failureMessage = "Cannot close Settings.";
   renderRelaySecretState();
   updateApply();
   try {
     // A new Device Flow is provisional until OK. Cancel invalidates
     // polling before possibly deleting its newly acquired wallet credential.
     if (githubStartedHere || githubPending) {
+      failureMessage = "GitHub authorization is unavailable.";
       await invoke("github_cancel");
       stopGithubStatusUpdates();
       if (githubStartedHere) {
         const auth = await invoke("github_auth_status");
-        if (auth.connected) await invoke("github_disconnect");
+        if (auth.connected) {
+          failureMessage = "Cannot disconnect GitHub.";
+          await invoke("github_disconnect");
+        }
       }
     }
     githubStartedHere = false;
@@ -1245,6 +1277,7 @@ const cancelSettings = async () => {
     byId("relay-secret-mask").value = "";
     settingsNeedsRefreshOnFocus = true;
     try {
+      failureMessage = "Cannot close Settings.";
       await invoke("close_settings");
     } catch (error) {
       // An unsuccessful close leaves this editing session open.
@@ -1252,7 +1285,7 @@ const cancelSettings = async () => {
       throw error;
     }
   } catch (error) {
-    message(String(error), true);
+    message(settingsFailure(error, failureMessage), true);
   } finally {
     saving = false;
     renderRelaySecretState();
@@ -1268,6 +1301,7 @@ byId("apply-settings").addEventListener("click", async () => {
       !(isDirty() || githubScopeTouched || repoChoiceTouched ||
         (githubConnected && githubStartedHere) || disconnectPending)) return;
   saving = true;
+  let failureMessage = "Cannot save settings.";
   renderRelaySecretState();
   updateApply();
   try {
@@ -1279,9 +1313,11 @@ byId("apply-settings").addEventListener("click", async () => {
     if (clearRelay) {
       // Prepare native removal before config writes; a failed write or
       // Cancel can discard this draft without deleting the credential.
+      failureMessage = "Cannot update relay secret.";
       await invoke("relay_clear_secret");
       relaySecretTouched = true;
     } else if (!simpleSelected && field.type === "password" && field.value) {
+      failureMessage = "Cannot update relay secret.";
       await invoke("relay_stage_secret", { secret: field.value });
       relaySecretConfigured = true;
       relaySecretTouched = true;
@@ -1307,6 +1343,7 @@ byId("apply-settings").addEventListener("click", async () => {
     if (JSON.stringify(original.ignoredChildNames) !== JSON.stringify(draft.ignoredChildNames))
       configChanges.ignoredChildNames = [...draft.ignoredChildNames];
     if (Object.keys(configChanges).length) {
+      failureMessage = "Cannot save settings.";
       await invoke("save_settings", configChanges);
     }
     if (githubConnected && (githubScopeTouched || repoChoiceTouched || githubStartedHere)) {
@@ -1314,6 +1351,7 @@ byId("apply-settings").addEventListener("click", async () => {
       // selection also sends repoticker-github-scope-changed to refresh
       // the running monitor/card while they remain visible.
       const repositories = normalizeRepoDraft();
+      failureMessage = "Cannot save GitHub monitoring account.";
       await invoke("github_set_monitor_org", {
         org: selectedScope || null, repositories
       });
@@ -1325,6 +1363,7 @@ byId("apply-settings").addEventListener("click", async () => {
       // A redundant network inventory fetch must not block closing Settings.
     }
     if (autostartChanged) {
+      failureMessage = "System autostart registration failed.";
       const actual = await invoke("autostart_set_enabled", {
         enabled: draft.autostartEnabled
       });
@@ -1333,12 +1372,14 @@ byId("apply-settings").addEventListener("click", async () => {
       original.autostartEnabled = actual;
     }
     if (disconnectPending) {
+      failureMessage = "Cannot disconnect GitHub.";
       await invoke("github_disconnect");
       disconnectPending = false;
     }
     // Keyring changes are committed only by this explicit OK path.
     // Failures retain the native draft for a retry and keep Settings open.
     if (relaySecretTouched) {
+      failureMessage = "Cannot update relay secret.";
       await invoke("relay_commit_secret_draft");
       relaySecretTouched = false;
       if (simpleSelected) relaySecretConfigured = false;
@@ -1347,6 +1388,7 @@ byId("apply-settings").addEventListener("click", async () => {
       // Do not report a successful disconnect based only on IPC completion.
       // Both independent persistence layers must confirm that the old
       // endpoint and credential are actually gone before closing Settings.
+      failureMessage = "Relay cleanup could not be verified.";
       const [persisted, credentialStored] = await Promise.all([
         invoke("get_settings_config"),
         invoke("relay_secret_status")
@@ -1360,6 +1402,7 @@ byId("apply-settings").addEventListener("click", async () => {
     githubStartedHere = false;
     settingsNeedsRefreshOnFocus = true;
     try {
+      failureMessage = "Cannot close Settings.";
       await invoke("close_settings");
     } catch (error) {
       // An unsuccessful close leaves this editing session open.
@@ -1367,7 +1410,7 @@ byId("apply-settings").addEventListener("click", async () => {
       throw error;
     }
   } catch (error) {
-    message(String(error), true);
+    message(settingsFailure(error, failureMessage), true);
   } finally {
     saving = false;
     renderRelaySecretState();

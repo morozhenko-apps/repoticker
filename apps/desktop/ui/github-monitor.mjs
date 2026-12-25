@@ -1,22 +1,22 @@
 import { collectRecentCompleted, createCiFailureTracker } from "./ci-failure-events.mjs";
 import { markCiStatusesStale, projectLatestCiStatuses } from "./ci-status.mjs";
-import { collectRunnerState } from "./runner-collector.mjs";
+import { collectRunnerState, UNFINISHED_RUN_STATUSES } from "./runner-collector.mjs";
 import { listAvailableInstallations } from "./github-installations.mjs";
 export { listAvailableInstallations } from "./github-installations.mjs";
 import { githubFailureReason, githubFailureMessage, mostImportantGithubFailure } from "./github-errors.mjs";
 
 // Existing job classification is reused; bearer tokens remain in native Rust.
-// Adaptive 2-7 minute refresh avoids excessive REST usage across many repos.
+// Adaptive refresh avoids excessive REST usage across many repos.
 export const REFRESH_MS = 60_000;
 // Webhooks are advisory and GitHub does not automatically redeliver failures.
 // Even while connected, reconcile full authoritative CI state periodically.
 export const HYBRID_FULL_RECONCILE_MS = 15 * 60_000;
 const RELAY_HINT_BURST_MS = 15_000;
 export function monitorRefreshDelay(repositoryCount) {
-  // Each repo requires two run-list queries; a larger portfolio must
+  // Each repo requires one query per unfinished run status; a larger portfolio must
   // refresh less often to respect GitHub App user-token API limits.
   const count = Number.isSafeInteger(repositoryCount) ? repositoryCount : 100;
-  return 60_000 * Math.max(2, Math.ceil(Math.max(1, count) / 15));
+  return 60_000 * Math.max(2, Math.ceil(Math.max(1, count) * UNFINISHED_RUN_STATUSES.length / 30));
 }
 const INSTALL_PAGE_LIMIT = 10;
 const ACCOUNT_NAME = /^[a-zA-Z0-9_.-]{1,100}$/;
@@ -35,8 +35,10 @@ export async function listInstalledRepositories(get, owner, installationId,
     if (!Array.isArray(payload?.repositories) ||
         payload.repositories.length > 100) throw Error("Invalid repository response");
     for (const repo of payload.repositories) {
-      const parts = typeof repo?.full_name === "string"
-        ? repo.full_name.split("/") : [];
+      // A malformed projected row is not evidence that the authorized
+      // inventory is empty or complete.
+      if (typeof repo?.full_name !== "string") throw Error("Invalid repository response");
+      const parts = repo.full_name.split("/");
       if (parts.length === 2 && validAccountName(parts[0]) &&
           validAccountName(parts[1]) &&
           parts[0].toLowerCase() === owner.toLowerCase() &&
@@ -144,6 +146,8 @@ export function mergeMetricGroup(previous, next, kind) {
     runningJobs: runners ? previous.runningJobs : next.runningJobs,
     queuedJobs: runners ? previous.queuedJobs : next.queuedJobs,
     waitingJobs: runners ? previous.waitingJobs : next.waitingJobs,
+    detailJobs: runners ? previous.detailJobs : next.detailJobs,
+    detailJobsTruncated: runners ? previous.detailJobsTruncated : next.detailJobsTruncated,
     runningByLane: runners ? previous.runningByLane : next.runningByLane,
     queuedByLane: runners ? previous.queuedByLane : next.queuedByLane,
     counts: { ...next.counts },
@@ -169,6 +173,8 @@ export function invalidateMetricGroup(previous, kind) {
     clone.runningJobs = [];
     clone.queuedJobs = [];
     clone.waitingJobs = [];
+    clone.detailJobs = [];
+    clone.detailJobsTruncated = false;
     clone.coverage.jobs = false;
     clone.coverage.queue = false;
     clone.coverage.running = false;
@@ -220,9 +226,15 @@ export function retainMonitorPresentation(previous, next, kind, reason) {
 
 export function startGithubMonitoring({ invoke, event, onError = () => {},
   collect = collectForAccount, schedule = setInterval, onStage = () => {},
-  onRefreshState = () => {}, onCiStatus = null, now = () => Date.now() }) {
+  onRefreshState = () => {}, onCiStatus = null, onDetailPresentation = () => {}, now = () => Date.now() }) {
   let busy = false;
   let rerunKind = null;
+  let deferredAutomaticKind = null;
+  let trailingRelayTasks = false;
+  const mergeKinds = (left, right) => left && right && left !== right ? "all" : (left ?? right);
+  function deferAutomatic(kind) {
+    deferredAutomaticKind = mergeKinds(deferredAutomaticKind, kind);
+  }
   let lastState = null;
   let lastPresented = null;
   let lastCiStatuses = null;
@@ -248,12 +260,22 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   // Check the revision when each queued write executes: a delayed
   // old-account publication must not supersede a newer auth transition.
   let publicationTail = Promise.resolve();
-  const get = path => invoke("github_api_get", { path });
   function publish(connected, runnerState = null, message = null,
     revision = selectionRevision) {
+    if (revision === selectionRevision && (!connected || runnerState === null)) {
+      onDetailPresentation(null, message);
+    }
     const write = publicationTail.catch(() => {}).then(() => {
       if (revision !== selectionRevision) return;
-      return invoke("github_monitor_publish", { connected, runnerState, message });
+      // Detail metadata belongs only to the main WebView; the native cache
+      // is shared with the detached usage hover. Never pass it through IPC.
+      let summary = runnerState;
+      if (runnerState) {
+        const { detailJobs, detailJobsTruncated, ...rest } = runnerState;
+        summary = rest;
+      }
+      return Promise.resolve(invoke("github_monitor_publish", { connected, runnerState: summary, message }))
+        .then(() => { if (revision === selectionRevision) onDetailPresentation(connected ? runnerState : null, message); });
     });
     publicationTail = write;
     return write;
@@ -272,6 +294,9 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     showCiStatuses(null);
     lastPresented = null;
     selectionRevision++;
+    deferredAutomaticKind = null;
+    trailingRelayTasks = false;
+    onDetailPresentation(null, message);
     budgetIntervalMs = 0;
     minIntervalMs = monitorRefreshDelay(100);
     fullReconciliationHealthy = false;
@@ -292,14 +317,45 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       onError(error);
     }
   }
+  function automaticBlocked() {
+    const timestamp = now();
+    const recoveryDue = cooldownUntil > 0 && timestamp >= cooldownUntil;
+    return timestamp < cooldownUntil || (!recoveryDue && budgetIntervalMs > 0 &&
+      timestamp - lastAttempt < budgetIntervalMs);
+  }
+  function drainAutomatic(kind = null) {
+    if (busy || !deferredAutomaticKind || automaticBlocked()) return false;
+    const next = mergeKinds(deferredAutomaticKind, kind);
+    deferredAutomaticKind = null;
+    void refresh(true, next, true);
+    return true;
+  }
   async function refresh(force = false, kind = "all", automatic = false) {
     if (!["all", "runners", "tasks"].includes(kind)) return;
     const recoveryDue = cooldownUntil > 0 && now() >= cooldownUntil;
-    if (automatic && !recoveryDue && budgetIntervalMs > 0 &&
-        now() - lastAttempt < budgetIntervalMs) return;
-    if (busy) {
-      if (force) rerunKind = rerunKind && rerunKind !== kind ? "all" : kind;
+    if ((automatic || !force) && automaticBlocked()) {
+      if (automatic && force) deferAutomatic(kind);
       return;
+    }
+    if (busy) {
+      if (force) {
+        if (automatic) deferAutomatic(kind);
+        else rerunKind = mergeKinds(rerunKind, kind);
+      }
+      return;
+    }
+    if (automatic && force) {
+      kind = mergeKinds(deferredAutomaticKind, kind);
+      // A new hint may arrive at the exact budget boundary before the
+      // scheduling tick. It cannot consume the only eligible read while a
+      // full/runner reconciliation is already due.
+      if (budgetIntervalMs > 0) {
+        const timestamp = now();
+        if (!relayOnline || !fullReconciliationHealthy ||
+            timestamp - lastFullAttempt >= HYBRID_FULL_RECONCILE_MS) kind = "all";
+        else if (timestamp - lastRunnerAttempt >= minIntervalMs)
+          kind = mergeKinds(kind, "runners");
+      }
     }
     if (!force && !recoveryDue) {
       if (now() < cooldownUntil) return;
@@ -313,6 +369,10 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
       cooldownUntil = 0;
       budgetIntervalMs = 0;
     }
+    if (now() >= cooldownUntil) {
+      if (kind === "all" || kind === deferredAutomaticKind) deferredAutomaticKind = null;
+      if (kind === "all" || kind === "tasks") trailingRelayTasks = false;
+    }
     busy = true;
     onRefreshState(kind, true);
     lastAttempt = now();
@@ -325,6 +385,15 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
     let authorized = false;
     const first = !hasPublishedResult;
     const revision = selectionRevision;
+    // The collector can paginate or schedule more jobs after a delayed REST
+    // response. Once the scope changes, neither that response nor further
+    // native requests belong to the current authorization.
+    const get = async path => {
+      if (revision !== selectionRevision) throw Error("Monitor scope changed.");
+      const response = await invoke("github_api_get", { path });
+      if (revision !== selectionRevision) throw Error("Monitor scope changed.");
+      return response;
+    };
     try {
       if (first) onStage("monitor.auth_start");
       const auth = await invoke("github_auth_status");
@@ -511,6 +580,8 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         const next = rerunKind;
         rerunKind = null;
         void refresh(true, next);
+      } else {
+        drainAutomatic();
       }
     }
   }
@@ -558,7 +629,6 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   // Native Hybrid receives only scope-checked, credential-free reconciliation
   // triggers. Never accept a run conclusion or invoke local Git operations.
   const lastRelay = { tasks: -Infinity, all: -Infinity };
-  let trailingRelayTasks = false;
   event?.listen?.("repoticker-relay-reconcile", evt => {
     const kind = evt?.payload?.kind;
     if (kind !== "tasks" && kind !== "all") return;
@@ -576,19 +646,20 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   // for CI tasks, and always perform a full REST recovery at least every
   // 15 minutes. Frequent task hints cannot advance either safety clock.
   schedule(() => {
-    if (!relayOnline || !fullReconciliationHealthy ||
-        now() - lastFullAttempt >= HYBRID_FULL_RECONCILE_MS) {
+    const timestamp = now();
+    const fullDue = !relayOnline || !fullReconciliationHealthy ||
+      timestamp - lastFullAttempt >= HYBRID_FULL_RECONCILE_MS;
+    const runnerDue = !fullDue && timestamp - lastRunnerAttempt >= minIntervalMs;
+    if (trailingRelayTasks && timestamp - lastRelay.tasks >= RELAY_HINT_BURST_MS) {
       trailingRelayTasks = false;
-      void refresh(false, "all");
-    } else if (now() - lastRunnerAttempt >= minIntervalMs) {
-      void refresh(false, "runners");
-    } else if (trailingRelayTasks &&
-        now() - lastRelay.tasks >= RELAY_HINT_BURST_MS &&
-        now() >= cooldownUntil) {
-      trailingRelayTasks = false;
-      lastRelay.tasks = now();
-      void refresh(true, "tasks", true);
+      lastRelay.tasks = timestamp;
+      deferAutomatic("tasks");
     }
+    // A due runner read and a retained task hint must not compete for the
+    // same provider-budget interval. Reconcile both in one authoritative read.
+    if (drainAutomatic(fullDue ? "all" : runnerDue ? "runners" : null)) return;
+    if (fullDue) void refresh(false, "all", true);
+    else if (runnerDue) void refresh(false, "runners", true);
   }, REFRESH_MS);
   event?.listen?.("repoticker-card-shown", () => { void refresh(); });
   void refresh(true);

@@ -31,7 +31,8 @@ class PublicationFixture(unittest.TestCase):
         self.bundle = root / "release"
         self.apt = root / "apt"
         names = {
-            "linux": ["repoticker_0.1.0_amd64.deb", "RepoTicker-0.1.0-linux-x64.AppImage"],
+            "linux": ["repoticker_0.1.0_amd64.deb", "RepoTicker-0.1.0-linux-x64.AppImage",
+                      "RepoTicker-0.1.0-linux-x64.tar.gz", "repoticker-0.1.0-1.x86_64.rpm"],
             "windows": ["RepoTicker-Setup-0.1.0-win-x64.exe"],
         }
         for platform, items in names.items():
@@ -129,7 +130,7 @@ class PublicationFixture(unittest.TestCase):
                                         "linux/InRelease"})
         self.assertEqual(sum(k.endswith(".deb") for k in immutable), 1)
         self.assertFalse(any(k.startswith(("apt/", "releases/")) for k in immutable))
-        self.assertEqual(len(platforms["repoticker-linux"]), 4)
+        self.assertEqual(len(platforms["repoticker-linux"]), 8)
         self.assertEqual(len(platforms["repoticker-windows"]), 2)
         for key in [*immutable, *mutable]:
             self.assertNotIn("OtherProduct", key)
@@ -310,12 +311,12 @@ class PublicationFixture(unittest.TestCase):
         self.assertEqual(manifest["version"], VERSION)
         self.assertEqual(manifest["tag"], "v" + VERSION)
         self.assertEqual(manifest["commit"], COMMIT)
-        values = [
-            manifest["files"]["linux"]["deb"],
-            manifest["files"]["linux"]["appimage"],
-            manifest["files"]["windows"]["installer"],
-        ]
-        self.assertEqual(len(values), 3)
+        self.assertEqual(manifest["schema"], 2)
+        self.assertIsNone(manifest["revision"])
+        values = manifest["files"]
+        self.assertEqual([(item["platform"],item["arch"],item["flavor"],item["format"]) for item in values],
+                         [("linux","x64","desktop","deb"),("linux","x64","desktop","appimage"),("windows","x64","desktop","nsis"),("linux","x64","desktop","tar.gz"),("linux","x64","desktop","rpm")])
+        self.assertEqual(len(values), 5)
         for item in values:
             self.assertIn(item["url"].removeprefix(release.BASE), immutable)
             self.assertEqual(item["sha256"],
@@ -324,6 +325,22 @@ class PublicationFixture(unittest.TestCase):
             self.assertNotIn("/releases/", item["url"])
         self.assertEqual(release.BUCKET, "app-dist")
         self.assertNotIn("latest.json", mutable)
+
+    def test_forward_optional_formats_never_rewrite_same_version_or_accept_partial_prior(self):
+        immutable, _, _ = self.planned()
+        full = release.latest_manifest(immutable, VERSION, COMMIT)
+        previous = json.loads(json.dumps(full))
+        previous["files"] = [item for item in previous["files"] if item["format"] not in {"tar.gz", "rpm"}]
+        with self.assertRaises(ValueError):
+            release.check_latest(json.dumps(previous).encode(), full)
+        # Prior schema v2 without optional types is admissible only as an older release.
+        previous_text = json.dumps(previous).replace(VERSION, "0.0.9")
+        self.assertFalse(release.check_latest(previous_text.encode(), full))
+        partial = json.loads(previous_text)
+        optional = next(item for item in full["files"] if item["format"] == "tar.gz")
+        partial["files"].append(json.loads(json.dumps(optional).replace(VERSION, "0.0.9")))
+        with self.assertRaises(ValueError):
+            release.check_latest(json.dumps(partial).encode(), full)
 
     def offline_publication(self, fail_latest=False, fail_at=None,
                             inject_latest=False, compete_pointer=False, client=None,
@@ -388,6 +405,28 @@ class PublicationFixture(unittest.TestCase):
         immutable, _, _ = self.planned()
         return release.latest_manifest(immutable, VERSION, COMMIT)
 
+    def legacy_pointer(self):
+        current = self.candidate_pointer()
+        files = [{k: d[k] for k in ("url", "sha256", "size")} for d in current["files"]]
+        return {"schema":1,"product":"RepoTicker","version":VERSION,"tag":"v"+VERSION,"commit":COMMIT,
+                "files":{"linux":{"deb":files[0],"appimage":files[1]},"windows":{"installer":files[2]}}}
+
+    def test_legacy_same_version_is_never_rewritten(self):
+        client = UploadSafetyTests.FakeS3()
+        self.put_remote(client, "latest.json", json.dumps(self.legacy_pointer()).encode())
+        _, _, receipt = self.offline_publication(client=client, reject="legacy updater manifest")
+        self.assertEqual(client.writes, [])
+        self.assertFalse(receipt.exists())
+
+    def test_older_legacy_pointer_advances_only_forward(self):
+        client = UploadSafetyTests.FakeS3()
+        pointer = json.dumps(self.legacy_pointer()).replace(VERSION, "0.0.9").encode()
+        self.put_remote(client, "latest.json", pointer)
+        _, seen, receipt = self.offline_publication(client=client)
+        self.assertTrue(receipt.exists())
+        self.assertEqual(seen[-1], "latest.json")
+        self.assertEqual(json.loads(client.objects[release.PREFIX+"latest.json"][0])["schema"], 2)
+
     def test_newer_pointer_blocks_all_writes(self):
         client = UploadSafetyTests.FakeS3()
         newer = json.dumps(self.candidate_pointer()).replace(VERSION, "0.2.0").encode()
@@ -404,7 +443,7 @@ class PublicationFixture(unittest.TestCase):
                 if field == "commit":
                     pointer["commit"] = "b" * 40
                 else:
-                    pointer["files"]["linux"]["deb"]["sha256"] = "f" * 64
+                    pointer["files"][0]["sha256"] = "f" * 64
                 self.put_remote(client, "latest.json", json.dumps(pointer).encode())
                 _, _, receipt = self.offline_publication(client=client, reject="different source or package bytes")
                 self.assertEqual(client.writes, [])
@@ -522,7 +561,7 @@ class PublicationFixture(unittest.TestCase):
         self.assertEqual(seen[-2], "linux/InRelease")
         self.assertEqual(sum(k.endswith(".deb") for k in client.objects), 1)
         self.assertTrue(all(k.startswith(release.PREFIX) for k in client.objects))
-        self.assertEqual(len(client.objects), 11)
+        self.assertEqual(len(client.objects), 15)
         self.assertEqual([key for _, key, _ in client.writes][-1],
                          release.PREFIX + "latest.json")
         data = json.loads(destination.read_text(encoding="utf8"))

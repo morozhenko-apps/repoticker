@@ -11,8 +11,28 @@ on:
       - 'crates/repoticker-core/Cargo.toml'
       - 'apps/desktop/src-tauri/Cargo.toml'
       - 'apps/desktop/src-tauri/tauri.conf.json'
+      - 'apps/desktop/src-tauri/metainfo/**'
       - 'scripts/release_version.py'
       - 'scripts/release_assets.py'
+      - 'scripts/linux_archive.py'
+      - 'scripts/linux_rpm.py'
+      - 'scripts/linux_package_conformance.py'
+      - 'scripts/rpm_native_acceptance.sh'
+      - 'scripts/deb_native_acceptance.sh'
+      - 'scripts/rpm_channel_recipe.py'
+      - 'scripts/aur_channel_recipe.py'
+      - 'scripts/verify_linux_channel_recipes.py'
+      - 'scripts/aur_native_acceptance.py'
+      - 'scripts/aur_native_acceptance.sh'
+      - 'tests/test_release_linux_channel_dryrun.py'
+      - 'tests/test_release_deb_native_acceptance.py'
+      - 'tests/test_release_deb_native_workflow.py'
+      - 'tests/test_release_rpm_native_acceptance.py'
+      - 'tests/test_release_linux_package_conformance.py'
+      - 'NOTICE'
+      - 'tests/test_release_linux_rpm.py'
+      - 'packaging/rpm/repoticker.spec'
+      - 'tests/test_release_linux_archive.py'
       - 'scripts/install_tauri_cli.py'
       - 'scripts/tauri-cli-lock.patch'
       - 'tests/test_release_build_toolchain.py'
@@ -50,7 +70,7 @@ jobs:
       - name: Install platform dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols
+          sudo apt-get install -y --no-install-recommends build-essential curl file wget libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev libfuse2t64 dpkg-dev libwayland-dev libwayland-bin wayland-protocols rpm appstream squashfs-tools
       - name: Verify locked sources and install Tauri CLI
         run: |
           cargo metadata --locked --no-deps --format-version 1 > /dev/null
@@ -62,21 +82,76 @@ jobs:
           NO_STRIP: 'true'
         run: cargo tauri build --verbose --bundles deb,appimage -- --locked
       - name: Validate artifact integrity and label source
+        id: package_integrity
         env:
           OUT: ${{ runner.temp }}/candidate-linux
         run: |
           set -euo pipefail
           VERSION="$(python3 scripts/release_version.py)"
           python3 scripts/release_assets.py collect --source target/release/bundle --target "$OUT" --platform linux --version "$VERSION"
+          python3 scripts/release_assets.py finalize-linux --target "$OUT" --version "$VERSION"
           (cd "$OUT" && sha256sum -c -- *.sha256)
           printf '%s\n' "$GITHUB_SHA" > "$OUT/SOURCE_SHA.txt"
           printf '%s\n' 'UNRELEASED dev acceptance only: not signed APT, not an official release.' > "$OUT/NOT_A_RELEASE.txt"
+      - name: Native DEB transaction acceptance (Ubuntu)
+        env:
+          OUT: ${{ runner.temp }}/candidate-linux
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/release_version.py)"
+          # Immutable published historical regression baseline; not a new release.
+          PRIOR_VERSION=1.1.0
+          PRIOR_SHA=54d1cf7d9843ce7abb93b2f697f357755dd3247fbbbc4e554b8ff094e90343a0
+          prior="$(mktemp -d "$RUNNER_TEMP/repoticker-prior.XXXXXX")"
+          trap 'rm -f -- "$prior/repoticker_${PRIOR_VERSION}_amd64.deb"; rmdir -- "$prior"' EXIT
+          prior_file="$prior/repoticker_${PRIOR_VERSION}_amd64.deb"
+          curl --fail --silent --show-error --proto '=https' --max-filesize 50000000 --max-time 120 \
+            "https://download.morozhenko.com/dist/RepoTicker/linux/repoticker_${PRIOR_VERSION}_amd64.deb" -o "$prior_file"
+          bash scripts/deb_native_acceptance.sh repoticker "$VERSION" "$OUT" "$prior_file" "$PRIOR_VERSION" "$PRIOR_SHA"
+      - name: Native RPM transaction acceptance (Fedora and openSUSE)
+        env:
+          OUT: ${{ runner.temp }}/candidate-linux
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/release_version.py)"
+          bash scripts/rpm_native_acceptance.sh repoticker "$VERSION" "$OUT"
+      - name: Verify local COPR, OBS and AUR channel recipes
+        env:
+          OUT: ${{ runner.temp }}/candidate-linux
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/release_version.py)"
+          python3 scripts/verify_linux_channel_recipes.py \
+            --product RepoTicker --version "$VERSION" --commit "$GITHUB_SHA" \
+            --archive "$OUT/RepoTicker-${VERSION}-linux-x64.tar.gz" \
+            --template packaging/rpm/repoticker.spec --work-root "$RUNNER_TEMP"
+      - name: Native Arch AUR package transaction acceptance
+        env:
+          OUT: ${{ runner.temp }}/candidate-linux
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 scripts/release_version.py)"
+          python3 scripts/aur_native_acceptance.py \
+            --product RepoTicker --version "$VERSION" --commit "$GITHUB_SHA" \
+            --archive "$OUT/RepoTicker-${VERSION}-linux-x64.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() && steps.package_integrity.outcome == 'success' }}
         with:
           name: repoticker-acceptance-linux
-          path: ${{ runner.temp }}/candidate-linux/*
+          path: |
+            ${{ runner.temp }}/candidate-linux/repoticker_*.deb
+            ${{ runner.temp }}/candidate-linux/repoticker_*.deb.sha256
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.AppImage
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.AppImage.sha256
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.tar.gz
+            ${{ runner.temp }}/candidate-linux/RepoTicker-*-linux-x64.tar.gz.sha256
+            ${{ runner.temp }}/candidate-linux/repoticker-*-1.x86_64.rpm
+            ${{ runner.temp }}/candidate-linux/repoticker-*-1.x86_64.rpm.sha256
+            ${{ runner.temp }}/candidate-linux/part.json
+            ${{ runner.temp }}/candidate-linux/SOURCE_SHA.txt
+            ${{ runner.temp }}/candidate-linux/NOT_A_RELEASE.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   windows:
     name: Windows acceptance NSIS candidate
@@ -127,4 +202,4 @@ jobs:
           name: repoticker-acceptance-windows
           path: ${{ runner.temp }}/candidate-windows/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

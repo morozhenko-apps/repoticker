@@ -131,3 +131,14 @@ button:focus-visible, input:focus-visible, .status-hover:focus-visible { outline
 /* WebView2 compact height = 108: 3px top + 25px metrics +
    70px actions + 10px bottom. Expanded Repos keeps its prior geometry. */
 .windows-platform .card[data-view="compact"] { padding-top: 3px; }
+
+/* The Actions drawer uses the existing bounded main-card surface and scroll. */
+.actions-drawer .details-header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding: 3px 4px; }
+.actions-drawer h2, .actions-drawer h3, .actions-drawer h4, .actions-drawer p { margin: 4px 0; overflow-wrap:anywhere; }
+.actions-drawer h2 { font-size: 15px; }
+.actions-drawer h3, .actions-drawer h4 { font-size: 13px; }
+.actions-drawer .details-notice { font-size: 11px; opacity:.85; }
+.actions-drawer .details-item { border-block-end: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 5px 3px; overflow-wrap:anywhere; }
+.actions-drawer dl { display:grid; grid-template-columns: minmax(75px, 30%) minmax(0, 1fr); gap:2px 6px; margin:4px 0; font-size:12px; }
+.actions-drawer dd { margin:0; min-width:0; overflow-wrap:anywhere; }
+.actions-drawer button { border:1px solid currentColor; border-radius:4px; padding:3px 6px; font-size:12px; }

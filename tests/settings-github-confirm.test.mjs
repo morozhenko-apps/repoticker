@@ -159,12 +159,15 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
               return undefined;
             case "relay_commit_secret_draft":
               if (options.relayCommitPromise) await options.relayCommitPromise;
-              if (options.relayCommitError) throw Error("System credential store unavailable.");
+              if (options.relayCommitError) throw Error(options.privateCommandError ?? "System credential store unavailable or locked.");
               if (relayPending === "set") relayStored = true;
               if (relayPending === "remove" && !options.relayRemoveStillStored)
                 relayStored = false;
               relayPending = null;
               return undefined;
+            case "github_flow_status":
+              if (options.privateCommandError) throw Error(options.privateCommandError);
+              return { status: phase };
             case "github_auth_status":
               if (options.authStatusError)
                 throw Error(options.authStatusErrorText ?? "Credential status unavailable");
@@ -205,7 +208,7 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
               if (options.copyCodeError) throw Error("System clipboard denied");
               return undefined;
             case "github_open_device_page":
-              if (options.openDeviceError) throw Error("Device page launch denied");
+              if (options.openDeviceError) throw Error(options.privateCommandError ?? "Device page launch denied");
               return undefined;
             case "open_relay_resource":
               if (!["source", "guide"].includes(args?.resource))
@@ -216,22 +219,22 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
               if (!connected) phase = "cancelled";
               return undefined;
             case "github_disconnect":
-              if (options.disconnectError) throw Error("Credential revocation denied");
+              if (options.disconnectError) throw Error(options.privateCommandError ?? "Credential revocation denied");
               connected = false;
               tokenRemoved = true;
               phase = "disconnected";
               return undefined;
             case "github_set_monitor_org":
-              if (options.scopeWriteError) throw Error("Monitor scope update denied");
+              if (options.scopeWriteError) throw Error(options.privateCommandError ?? "Monitor scope update denied");
               monitorOrg = args.org;
               monitorRepositories = args.repositories ?? monitorRepositories;
               return undefined;
             case "select_repository_root":
-              if (options.folderPickerError) throw Error("Folder picker unavailable");
+              if (options.folderPickerError) throw Error(options.privateCommandError ?? "Folder picker unavailable");
               if (options.folderPickerPromise) return options.folderPickerPromise;
               return options.folderPath ?? null;
             case "save_settings":
-              if (options.saveSettingsError) throw Error("Settings write denied");
+              if (options.saveSettingsError) throw Error(options.privateCommandError ?? "Settings write denied");
               if (args.connectionMode) persistedConnectionMode = args.connectionMode;
               if (Object.hasOwn(args, "relayUrl") &&
                   !(options.relayConfigNotCleared && args.connectionMode === "polling"))
@@ -239,7 +242,7 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
               return undefined;
             case "close_settings":
               if (options.closeSettingsError)
-                throw Error("Synthetic window close rejected");
+                throw Error(options.privateCommandError ?? "Synthetic window close rejected");
               relayPending = null;
               closed = true;
               return undefined;
@@ -926,7 +929,7 @@ test("Folder picker error keeps Settings open without persisting roots", async (
   try {
     await ui.node("browse-root").fire("click");
     assert.equal(ui.node("browse-root").disabled, false);
-    assert.match(ui.node("message").textContent, /Folder picker unavailable/);
+    assert.match(ui.node("message").textContent, /Folder selection unavailable/);
     assert.equal(ui.closed, false);
     assert.equal(ui.calls.some(([name]) => name === "save_settings"), false);
   } finally { ui.restore(); }
@@ -1184,7 +1187,7 @@ test("Mode B: denied config write retains draft and never commits unrelated nati
     assert.equal(ui.node("apply-settings").disabled, false,
       "rejected save must keep edited draft available for retry");
     assert.equal(ui.node("ci-notification-mode").value, "failures");
-    assert.match(ui.node("message").textContent, /Settings write denied/);
+    assert.match(ui.node("message").textContent, /Cannot save settings\./);
     assert.equal(ui.calls.filter(([name]) => name === "save_settings").length, 1);
     assert.equal(ui.calls.some(([name]) => [
       "github_set_monitor_org", "autostart_set_enabled", "github_disconnect"
@@ -1207,7 +1210,7 @@ test("Mode B: denied monitoring-scope write preserves the current account", asyn
     assert.equal(ui.monitorOrg, "one", "rejected write cannot change native scope");
     assert.equal(ui.closed, false);
     assert.equal(ui.node("apply-settings").disabled, false);
-    assert.match(ui.node("message").textContent, /Monitor scope update denied/);
+    assert.match(ui.node("message").textContent, /Cannot save GitHub monitoring account\./);
     assert.equal(ui.calls.filter(([name]) => name === "github_set_monitor_org").length, 1);
     assert.equal(ui.calls.some(([name]) => name === "save_settings"), false);
     await ui.node("cancel-settings").fire("click");
@@ -1229,7 +1232,7 @@ test("Mode B: denied wallet revocation cannot claim a completed disconnect", asy
     assert.equal(ui.tokenRemoved, false);
     assert.equal(ui.monitorOrg, "one");
     assert.equal(ui.node("apply-settings").disabled, false);
-    assert.match(ui.node("message").textContent, /Credential revocation denied/);
+    assert.match(ui.node("message").textContent, /Cannot disconnect GitHub\./);
     assert.equal(ui.calls.filter(([name]) => name === "github_disconnect").length, 1);
     await ui.node("cancel-settings").fire("click");
     assert.equal(ui.tokenRemoved, false, "Cancel must not erase an existing wallet token");
@@ -1417,7 +1420,7 @@ test("Mode B: browser launch failure does not consume GitHub challenge", async (
     await ui.node("github-connect").fire("click");
     await ui.node("github-open-device").fire("click");
     assert.match(ui.node("github-auth-message").textContent,
-      /Device page launch denied/);
+      /Cannot open the GitHub authorization page\./);
     assert.equal(ui.node("github-device-flow").hidden, false);
     assert.equal(ui.node("github-user-code").textContent, "ABCD-1234");
     assert.equal(ui.node("apply-settings").disabled, true);
@@ -3076,5 +3079,151 @@ test("Invalid Hybrid input explains the disabled OK without echoing credential t
     assert.equal(ui.node("apply-settings").disabled, false);
     assert.doesNotMatch(detail.textContent, /32-256 base64url|URL is invalid/);
     assert.ok(!ui.calls.some(([name]) => name === "relay_stage_secret"));
+  } finally { ui.restore(); }
+});
+
+test("Given a full stale installation page When disconnecting Then no subsequent provider page is requested", async () => {
+  const ui = await fixture("stale-full-installation-page", true, [], { deferInstallations: true });
+  const calls = () => ui.calls.filter(([name, args]) =>
+    name === "github_api_get" && args.path.startsWith("/user/installations?"));
+  try {
+    assert.equal(calls().length, 1);
+    await ui.node("github-disconnect").fire("click");
+    ui.releaseInstallations({ installations: Array.from({ length: 100 }, (_, i) =>
+      ({ id: i + 1, account: { login: "fixture-" + i } })) });
+    await tick(); await tick();
+    assert.equal(calls().length, 1, "stale authorization must stop pagination");
+    assert.equal(ui.node("github-monitor-scope-row").hidden, true);
+    assert.equal(ui.node("github-repo-controls").hidden, true);
+    assert.equal(ui.tokenRemoved, false);
+  } finally { ui.restore(); }
+});
+
+test("Given a full stale repository page When switching owner Then no subsequent old-owner page is requested", async () => {
+  const ui = await fixture("stale-full-repository-page", true, ["one/core"], {
+    deferRepositoryForAccount: "one"
+  });
+  const oldCalls = () => ui.calls.filter(([name, args]) =>
+    name === "github_api_get" && args.path.includes("/1/repositories?"));
+  try {
+    assert.equal(oldCalls().length, 1);
+    ui.node("github-monitor-scope").value = "two";
+    await ui.node("github-monitor-scope").fire("change");
+    await tick(); await tick();
+    ui.node("github-repo-mode").value = "selected";
+    await ui.node("github-repo-mode").fire("change");
+    const before = ui.node("github-repo-list").children.map(row => row.children[1]?.textContent);
+    assert.ok(before.includes("two/api"));
+    ui.releaseRepositoryInventory({ repositories: Array.from({ length: 100 }, (_, i) =>
+      ({ full_name: "one/fixture-" + i })) });
+    await tick(); await tick();
+    assert.equal(oldCalls().length, 1, "stale owner must stop pagination");
+    assert.deepEqual(ui.node("github-repo-list").children.map(row => row.children[1]?.textContent), before);
+    assert.equal(ui.monitorOrg, "one");
+  } finally { ui.restore(); }
+});
+
+test("Given arbitrary native failures When browsing folders Then only localized finite error is displayed", async () => {
+  const ui = await fixture("redact-folder-error", true, [], {
+    folderPickerError: true, privateCommandError: "SYNTHETIC_PRIVATE_PATH_DO_NOT_RENDER"
+  });
+  try {
+    for (const id of ["browse-root", "browse-ignored-child"]) {
+      await ui.node(id).fire("click");
+      assert.equal(ui.node("message").textContent, "Folder selection unavailable");
+      assert.equal(ui.node(id).disabled, false);
+    }
+    assert.equal(ui.closed, false);
+    assert.ok(!ui.calls.some(([name]) => name === "save_settings"));
+  } finally { ui.restore(); }
+});
+
+test("Given an arbitrary native browser failure When opening device authorization Then no raw error is displayed", async () => {
+  const ui = await fixture("redact-device-error", false, [], {
+    openDeviceError: true, privateCommandError: "SYNTHETIC_PRIVATE_ERROR_DO_NOT_RENDER"
+  });
+  try {
+    await ui.node("github-connect").fire("click");
+    await ui.node("github-open-device").fire("click");
+    assert.equal(ui.node("github-auth-message").textContent, "Cannot open the GitHub authorization page.");
+    assert.equal(ui.node("github-device-flow").hidden, false);
+  } finally {
+    await ui.node("github-cancel-device").fire("click");
+    ui.restore();
+  }
+});
+
+test("Given a native phase error When the Device Flow timer fires Then the raw error stays out of Settings", async () => {
+  const before = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+  let callback;
+  globalThis.setInterval = handler => { callback = handler; return 123; };
+  globalThis.clearInterval = () => {};
+  let ui;
+  try {
+    ui = await fixture("redact-flow-status-error", false, [], {
+      privateCommandError: "SYNTHETIC_PRIVATE_ERROR_DO_NOT_RENDER"
+    });
+    await ui.node("github-connect").fire("click");
+    assert.equal(typeof callback, "function");
+    await callback();
+    assert.equal(ui.node("github-auth-message").textContent, "GitHub authorization is unavailable.");
+    assert.equal(ui.node("github-device-flow").hidden, false);
+  } finally {
+    await ui?.node("github-cancel-device").fire("click");
+    ui?.restore();
+    globalThis.setInterval = before.setInterval;
+    globalThis.clearInterval = before.clearInterval;
+  }
+});
+
+for (const stage of ["save", "scope", "disconnect", "close", "relay"]) {
+  test("Given arbitrary native " + stage + " failure When confirming Then a finite error leaves the draft recoverable", async () => {
+    const flags = {
+      save: { saveSettingsError: true },
+      scope: { scopeWriteError: true },
+      disconnect: { disconnectError: true },
+      close: { closeSettingsError: true },
+      relay: { relayCommitError: true, connectionMode: "hybrid", relayUrl: "https://relay.example.com/" },
+    }[stage];
+    const expected = {
+      save: "Cannot save settings.",
+      scope: "Cannot save GitHub monitoring account.",
+      disconnect: "Cannot disconnect GitHub.",
+      close: "Cannot close Settings.",
+      relay: "Cannot update relay secret.",
+    }[stage];
+    const ui = await fixture("redact-" + stage, true, [], {
+      ...flags, privateCommandError: "SYNTHETIC_PRIVATE_ERROR_DO_NOT_RENDER"
+    });
+    try {
+      if (stage === "scope") {
+        ui.node("github-monitor-scope").value = "two";
+        await ui.node("github-monitor-scope").fire("change");
+        await tick(); await tick();
+      } else if (stage === "disconnect") {
+        await ui.node("github-disconnect").fire("click");
+      } else if (stage === "relay") {
+        ui.node("relay-secret-mask").value = "C".repeat(64);
+        await ui.node("relay-secret-mask").fire("input");
+      } else {
+        ui.node("ci-notification-mode").value = "failures";
+        await ui.node("ci-notification-mode").fire("change");
+      }
+      await ui.node("apply-settings").fire("click");
+      assert.equal(ui.closed, false);
+      assert.equal(ui.node("message").textContent, expected);
+      assert.doesNotMatch(ui.node("message").textContent, /SYNTHETIC_PRIVATE|C{32}/);
+    } finally { ui.restore(); }
+  });
+}
+
+test("Given a native close rejection When cancelling Then no raw error is rendered", async () => {
+  const ui = await fixture("redact-cancel-close", true, [], {
+    closeSettingsError: true, privateCommandError: "SYNTHETIC_PRIVATE_ERROR_DO_NOT_RENDER"
+  });
+  try {
+    await ui.node("cancel-settings").fire("click");
+    assert.equal(ui.closed, false);
+    assert.equal(ui.node("message").textContent, "Cannot close Settings.");
   } finally { ui.restore(); }
 });

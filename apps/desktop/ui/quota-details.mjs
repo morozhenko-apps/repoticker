@@ -78,6 +78,7 @@ function tasksDetails(state) {
   }
   if (runners.length > 4) rows.push(["More self-hosted", "+" + (runners.length - 4)]);
   if (!runnersCovered) rows.push(["Self-hosted", "—"]);
+  rows.push(["Waiting", shown(jobsCovered ? counts.waiting : null)]);
   rows.push(["GitHub-hosted", shown(jobsCovered ? counts.runningGitHubHosted : null)]);
   return view("Tasks · Running " + shown(jobsCovered ? counts.running : null) +
     " / Queued " + shown(jobsCovered ? counts.queued : null),
@@ -107,7 +108,7 @@ function billingDetails(billing = null, language = "en") {
 }
 
 /** The pointer-pass-through popup cannot scroll, click links or pin.
- * Only safe projected values and at most six runner rows are displayed.
+ * Only safe projected values and at most seven task rows are displayed.
  */
 export function buildHoverDetails(state, kind = "billing", authorized = false, statusMessage = null, billing = null, language = "en") {
   if (!isHoverKind(kind)) return notReady(authorized, "Status", "Unknown tooltip type.");

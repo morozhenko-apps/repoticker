@@ -764,19 +764,42 @@ async fn perform_git_action(
         .map_err(|err| err.to_string())?
 }
 
-/// Preserve the bottom edge when resizing a regular Tauri popup.
+/// Preserve the bottom edge when it fits; a tall drawer must never grow off
+/// the monitor at a top-edge or restored stale position.
+fn anchored_card_top(bottom: i64, height: i64, work_area: Option<(i64, i64)>) -> i64 {
+    let desired = bottom - height;
+    if let Some((origin, available)) = work_area {
+        desired.clamp(origin, origin + (available - height).max(0))
+    } else {
+        desired
+    }
+}
+
 fn resize_unmanaged_card(window: &tauri::WebviewWindow, height: f64) -> Result<(), String> {
     let before_position = window.outer_position().ok();
     let before_size = window.outer_size().ok();
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let work_area = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .map(|monitor| {
+            let area = monitor.work_area();
+            (i64::from(area.position.y), i64::from(area.size.height))
+        })
+        .filter(|(_, available)| *available > 0);
+    let height = work_area.map_or(height, |(_, available)| {
+        height.min(available as f64 / scale)
+    });
     window
         .set_size(tauri::LogicalSize::new(390.0, height))
         .map_err(|err| format!("Cannot resize card: {err}"))?;
 
     if let (Some(position), Some(size)) = (before_position, before_size) {
-        let scale = window.scale_factor().unwrap_or(1.0);
         let new_physical_height = (height * scale).round() as i64;
         let bottom = i64::from(position.y) + i64::from(size.height);
-        let top = bottom - new_physical_height;
+        let top = anchored_card_top(bottom, new_physical_height, work_area);
         if let Ok(top) = i32::try_from(top) {
             // Position changes are unsupported by some Wayland compositors.
             // Keep the popup usable even if the request is rejected.
@@ -784,6 +807,22 @@ fn resize_unmanaged_card(window: &tauri::WebviewWindow, height: f64) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod card_anchor_tests {
+    use super::anchored_card_top;
+
+    #[test]
+    fn drawer_preserves_bottom_only_when_work_area_allows_it() {
+        assert_eq!(anchored_card_top(800, 490, Some((0, 900))), 310);
+        assert_eq!(anchored_card_top(122, 490, Some((0, 900))), 0);
+        assert_eq!(anchored_card_top(1200, 490, Some((0, 900))), 410);
+        assert_eq!(anchored_card_top(-700, 490, Some((-900, 600))), -900);
+        assert_eq!(anchored_card_top(-200, 300, Some((-900, 600))), -600);
+        assert_eq!(anchored_card_top(700, 490, Some((20, 200))), 20);
+        assert_eq!(anchored_card_top(800, 490, None), 310);
+    }
 }
 
 /// The card grows upward from its previous bottom edge when the platform
@@ -808,6 +847,7 @@ async fn set_card_view(
             (122 + 18 + 35 * rows + if count == 0 { 8 } else { 0 }) as f64
         }
         "settings" => 318.0,
+        "actions" => 490.0,
         _ => return Err("Unknown card view".into()),
     };
     let window = app

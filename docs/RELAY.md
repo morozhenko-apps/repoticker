@@ -31,6 +31,14 @@ An operator independently manages their Worker deployment, secret rotation,
 webhook permissions and provider costs. For configuration requirements and
 example setup, see the [Cloudflare relay guide](../apps/relay-cloudflare/README.md).
 
+Automatic reconciliation requests retain their origin and respect the current
+global REST request budget and cooldown, including requests queued while a
+previous collection is in flight. Coalesce deferred hints in memory and
+reconcile them at the next eligible existing scheduling tick; a due runner
+read and deferred task hint share one full read. Scope changes discard stale
+pending hints. Explicit manual refresh remains independent of the adaptive
+budget, but cannot bypass a provider cooldown.
+
 On disconnection, invalid credentials, expired sessions, unavailable relay
 or uncertain provider state, report a bounded reason and keep the safe REST
 fallback. A local application failure must not silently mutate Git state.

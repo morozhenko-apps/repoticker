@@ -40,7 +40,7 @@ test("Native titles use saved locale and pending locale cannot repaint Settings"
   assert.match(settings, /draft\.language = option\.dataset\.value;\s*\/\/ The selected locale is a draft/);
   assert.match(settings, /if \(Object\.keys\(configChanges\)\.length\)/);
   assert.match(settings, /githubConnected && \(githubScopeTouched \|\| repoChoiceTouched \|\| githubStartedHere\)/);
-  assert.match(settings, /if \(disconnectPending\) \{\s*await invoke\("github_disconnect"\)/);
+  assert.match(settings, /if \(disconnectPending\) \{\s*failureMessage = "Cannot disconnect GitHub\.";\s*await invoke\("github_disconnect"\)/);
 });
 
 test("Folders and ignored child names both have native browse controls", () => {

@@ -140,6 +140,139 @@ fn fetch_only_changes_remote_refs_and_safe_pull_fast_forwards() {
     );
 }
 
+// Subprocess isolation avoids mutating the process-wide environment of parallel tests.
+fn verify_checkout_environment(test_name: &str, variable: &str) {
+    if let Some(checkout) = std::env::var_os("REPOTICKER_TEST_CHECKOUT") {
+        let checkout = PathBuf::from(checkout);
+        assert_eq!(
+            git::inspect(&checkout).unwrap().decision,
+            SyncDecision::UpToDate
+        );
+        assert_eq!(
+            git::fetch(&checkout).unwrap(),
+            git::OperationOutcome::Fetched
+        );
+        assert_eq!(
+            git::inspect(&checkout).unwrap().decision,
+            SyncDecision::FastForward { commits: 1 }
+        );
+        return;
+    }
+
+    let selected = Fixture::new();
+    let other = Fixture::new();
+    selected.push_more();
+    fs::write(other.seed.join("tracked.txt"), "different remote history\n").unwrap();
+    run(&other.seed, &["add", "tracked.txt"]);
+    run(&other.seed, &["commit", "-m", "different remote update"]);
+    run(&other.seed, &["push", "origin", "dev"]);
+    // The alternate index deliberately differs from the selected working tree.
+    fs::write(
+        other.local.join("other-only.txt"),
+        "synthetic staged change\n",
+    )
+    .unwrap();
+    run(&other.local, &["add", "other-only.txt"]);
+    let selected_head = run(&selected.local, &["rev-parse", "HEAD"]);
+    let selected_tip = run(&selected.seed, &["rev-parse", "HEAD"]);
+    let other_head = run(&other.local, &["rev-parse", "HEAD"]);
+    let other_tracking = run(&other.local, &["rev-parse", "refs/remotes/origin/dev"]);
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", test_name, "--nocapture"])
+        .env("REPOTICKER_TEST_CHECKOUT", &selected.local);
+    match variable {
+        "GIT_DIR" | "GIT_COMMON_DIR" => {
+            child.env(variable, other.local.join(".git"));
+        }
+        "GIT_WORK_TREE" => {
+            child.env(variable, &other.local);
+        }
+        "GIT_INDEX_FILE" => {
+            child.env(variable, other.local.join(".git/index"));
+        }
+        "GIT_OBJECT_DIRECTORY" => {
+            child.env(variable, other.local.join(".git/objects"));
+        }
+        "GIT_CONFIG_COUNT" => {
+            child.env("GIT_CONFIG_COUNT", "invalid");
+        }
+        _ => panic!("unknown fixture override"),
+    }
+    let output = child.output().expect("isolated regression subprocess");
+    assert!(
+        output.status.success(),
+        "{variable}: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(run(&selected.local, &["rev-parse", "HEAD"]), selected_head);
+    assert_eq!(
+        run(&selected.local, &["rev-parse", "refs/remotes/origin/dev"]),
+        selected_tip
+    );
+    assert_eq!(
+        git::inspect(&selected.local).unwrap().decision,
+        SyncDecision::FastForward { commits: 1 }
+    );
+    assert_eq!(run(&other.local, &["rev-parse", "HEAD"]), other_head);
+    assert_eq!(
+        run(&other.local, &["rev-parse", "refs/remotes/origin/dev"]),
+        other_tracking
+    );
+    assert_eq!(
+        run(&other.local, &["status", "--porcelain"]),
+        "A  other-only.txt"
+    );
+}
+
+#[test]
+fn inherited_git_dir_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_git_dir_cannot_redirect_enrolled_checkout",
+        "GIT_DIR",
+    );
+}
+
+#[test]
+fn inherited_common_dir_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_common_dir_cannot_redirect_enrolled_checkout",
+        "GIT_COMMON_DIR",
+    );
+}
+
+#[test]
+fn inherited_work_tree_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_work_tree_cannot_redirect_enrolled_checkout",
+        "GIT_WORK_TREE",
+    );
+}
+
+#[test]
+fn inherited_index_file_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_index_file_cannot_redirect_enrolled_checkout",
+        "GIT_INDEX_FILE",
+    );
+}
+
+#[test]
+fn inherited_object_directory_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_object_directory_cannot_redirect_enrolled_checkout",
+        "GIT_OBJECT_DIRECTORY",
+    );
+}
+
+#[test]
+fn inherited_config_count_cannot_redirect_enrolled_checkout() {
+    verify_checkout_environment(
+        "inherited_config_count_cannot_redirect_enrolled_checkout",
+        "GIT_CONFIG_COUNT",
+    );
+}
+
 #[test]
 fn untracked_and_dirty_files_skip_without_stashing() {
     let f = Fixture::new();
@@ -323,6 +456,141 @@ fn operation_markers_still_block_safe_pull_after_single_admin_dir_resolution() {
     );
 }
 
+fn bisect_commits(repo: &Path) {
+    for index in 1..=2 {
+        fs::write(
+            repo.join("tracked.txt"),
+            format!("bisect fixture {index}\n"),
+        )
+        .unwrap();
+        run(repo, &["add", "tracked.txt"]);
+        run(repo, &["commit", "-m", "bisect fixture"]);
+    }
+}
+
+#[test]
+fn no_checkout_bisect_blocks_ahead_sync_until_reset() {
+    let f = Fixture::new();
+    bisect_commits(&f.local);
+    let bare = f.base.join("remote.git");
+    let remote_before = run(&bare, &["rev-parse", "refs/heads/dev"]);
+    let head = run(&f.local, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+
+    run(
+        &f.local,
+        &["bisect", "start", "--no-checkout", "HEAD", "HEAD~2"],
+    );
+    assert_eq!(run(&f.local, &["symbolic-ref", "--short", "HEAD"]), "dev");
+    assert!(run(&f.local, &["status", "--porcelain"]).is_empty());
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::GitOperationInProgress
+    );
+    assert_eq!(
+        git::safe_sync(&f.local).unwrap(),
+        git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+    );
+    assert_eq!(run(&bare, &["rev-parse", "refs/heads/dev"]), remote_before);
+    assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), head);
+    run(&f.local, &["bisect", "reset"]);
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+}
+
+#[test]
+fn no_checkout_bisect_blocks_behind_sync_until_reset() {
+    let f = Fixture::new();
+    bisect_commits(&f.seed);
+    run(&f.seed, &["push", "origin", "dev"]);
+    git::fetch(&f.local).unwrap();
+    git::safe_pull(&f.local).unwrap();
+    let head = run(&f.local, &["rev-parse", "HEAD"]);
+    f.push_more();
+    git::fetch(&f.local).unwrap();
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::FastForward { commits: 1 }
+    );
+
+    run(
+        &f.local,
+        &["bisect", "start", "--no-checkout", "HEAD", "HEAD~2"],
+    );
+    assert_eq!(run(&f.local, &["symbolic-ref", "--short", "HEAD"]), "dev");
+    assert!(run(&f.local, &["status", "--porcelain"]).is_empty());
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::GitOperationInProgress
+    );
+    assert_eq!(
+        git::safe_sync(&f.local).unwrap(),
+        git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+    );
+    assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), head);
+    run(&f.local, &["bisect", "reset"]);
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::FastForward { commits: 1 }
+    );
+}
+
+#[test]
+fn no_checkout_bisect_is_scoped_to_linked_worktree() {
+    let f = Fixture::new();
+    let linked = f.base.join("linked-bisect-worktree");
+    run(
+        &f.local,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature/bisect",
+            linked.to_str().unwrap(),
+        ],
+    );
+    run(
+        &linked,
+        &["push", "--set-upstream", "origin", "feature/bisect"],
+    );
+    bisect_commits(&linked);
+    assert_eq!(
+        git::inspect(&linked).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+
+    run(
+        &linked,
+        &["bisect", "start", "--no-checkout", "HEAD", "HEAD~2"],
+    );
+    assert_eq!(
+        run(&linked, &["symbolic-ref", "--short", "HEAD"]),
+        "feature/bisect"
+    );
+    assert_eq!(
+        git::inspect(&linked).unwrap().decision,
+        SyncDecision::GitOperationInProgress
+    );
+    assert_eq!(
+        git::inspect(&f.local).unwrap().decision,
+        SyncDecision::UpToDate
+    );
+    assert_eq!(
+        git::safe_sync(&linked).unwrap(),
+        git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+    );
+    run(&linked, &["bisect", "reset"]);
+    assert_eq!(
+        git::inspect(&linked).unwrap().decision,
+        SyncDecision::LocalAhead
+    );
+}
+
 #[test]
 fn all_git_operation_markers_resolve_under_absolute_git_dir_in_linked_worktree() {
     let f = Fixture::new();
@@ -348,6 +616,9 @@ fn all_git_operation_markers_resolve_under_absolute_git_dir_in_linked_worktree()
             "rebase-merge",
             "rebase-apply",
             "sequencer",
+            "BISECT_START",
+            "BISECT_LOG",
+            "BISECT_HEAD",
         ] {
             let expected = PathBuf::from(run(repo, &["rev-parse", "--git-path", marker]));
             let expected = if expected.is_absolute() {
@@ -361,6 +632,37 @@ fn all_git_operation_markers_resolve_under_absolute_git_dir_in_linked_worktree()
         fs::create_dir(&marker_dir).expect("marker directory");
         assert!(git::inspect(repo).is_ok());
         fs::remove_dir(marker_dir).expect("remove marker");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn uncertain_git_operation_marker_blocks_safe_sync_without_following_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    for target in ["missing-marker-target", "BISECT_LOG"] {
+        let f = Fixture::new();
+        f.push_more();
+        git::fetch(&f.local).expect("fetch");
+        let before = run(&f.local, &["rev-parse", "HEAD"]);
+        let admin = PathBuf::from(run(&f.local, &["rev-parse", "--absolute-git-dir"]));
+        let marker = admin.join("BISECT_LOG");
+        symlink(target, &marker).expect("uncertain marker");
+        assert_eq!(
+            git::inspect(&f.local).expect("inspection").decision,
+            SyncDecision::GitOperationInProgress
+        );
+        assert_eq!(
+            git::safe_sync(&f.local).expect("safe sync"),
+            git::OperationOutcome::Skipped(SyncDecision::GitOperationInProgress)
+        );
+        assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), before);
+        assert!(fs::symlink_metadata(&marker).is_ok());
+        fs::remove_file(marker).expect("remove marker");
+        assert_eq!(
+            git::inspect(&f.local).expect("inspection").decision,
+            SyncDecision::FastForward { commits: 1 }
+        );
     }
 }
 

@@ -1,5 +1,7 @@
 """Guard v1.0.0 candidate version and unpublished artifact provenance."""
 import pathlib
+import json
+import xml.etree.ElementTree as ET
 import sys
 import tomllib
 import unittest
@@ -20,6 +22,16 @@ class ReleaseCandidateContract(unittest.TestCase):
                 self.assertEqual(matches[0]["version"], version)
         self.assertGreaterEqual(int(version.split(".")[0]), 1)
 
+    def test_release_notes_and_latest_appstream_match_workspace_version(self):
+        version = release_version.versions()
+        notes = json.loads((ROOT / "release/notes.json").read_text())
+        metadata = ROOT / "apps/desktop/src-tauri/metainfo/com.morozhenko.repoticker.metainfo.xml"
+        releases = ET.parse(metadata).findall("releases/release")
+        self.assertEqual(notes["version"], version)
+        self.assertTrue(releases)
+        self.assertEqual(releases[0].get("version"), version)
+        self.assertEqual(len([r for r in releases if r.get("version") == version]), 1)
+
     def test_candidate_linux_and_windows_collect_current_workspace_version(self):
         workflow = (ROOT / ".github/workflows/desktop-acceptance-candidates.yml").read_text()
         self.assertIn('VERSION="$(python3 scripts/release_version.py)"', workflow)
@@ -33,7 +45,9 @@ class ReleaseCandidateContract(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop-acceptance-candidates.yml").read_text()
         self.assertIn('"$GITHUB_SHA" > "$OUT/SOURCE_SHA.txt"', workflow)
         self.assertIn('Set-Content -Path "$env:OUT/SOURCE_SHA.txt" -Value "$env:GITHUB_SHA"', workflow)
-        self.assertEqual(workflow.count("NOT_A_RELEASE.txt"), 2)
+        self.assertEqual(workflow.count('> "$OUT/NOT_A_RELEASE.txt"'), 1)
+        self.assertEqual(workflow.count('Set-Content -Path "$env:OUT/NOT_A_RELEASE.txt"'), 1)
+        self.assertIn('candidate-linux/NOT_A_RELEASE.txt', workflow)
         self.assertIn("sha256sum -c -- *.sha256", workflow)
         self.assertIn("Get-FileHash -Algorithm SHA256", workflow)
         self.assertIn("if-no-files-found: error", workflow)

@@ -2,7 +2,8 @@
 export const CARD_HEIGHT = Object.freeze({
   compact: 122,
   repos: 510,
-  settings: 318
+  settings: 318,
+  actions: 490
 });
 
 export function nextCardView(current, requested) {

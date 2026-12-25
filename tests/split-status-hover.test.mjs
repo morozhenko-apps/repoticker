@@ -15,12 +15,12 @@ const complete = {
   coverage: { runners: true, jobs: true },
   counts: {
     busy: 1, idle: 1, offline: 1,
-    running: 2, queued: 2,
+    running: 2, queued: 2, waiting: 1,
     runningSelfHosted: 1, queuedSelfHosted: 1,
     runningGitHubHosted: 1, queuedGitHubHosted: 1,
     runningUnclassified: 0, queuedUnclassified: 0
   },
-  runners: [runner(10, "Alcotester", true), runner(11, "Alcotester-2"), {
+  runners: [runner(10, "runner-a", true), runner(11, "runner-b"), {
     id: 12, name: "Offline", status: "offline", busy: false, ready: false,
     labels: ["self-hosted", "windows"]
   }],
@@ -61,15 +61,16 @@ test("runner hover lists total online busy idle offline without task or billing 
   assert.ok(partial.sections[0].rows.every(([key, value]) => key !== "Total" && value === "—"));
 });
 
-test("task hover shows only running jobs by runner, then GitHub-hosted", () => {
+test("task hover shows running jobs by runner and distinct waiting count", () => {
   const result = buildHoverDetails(complete, "tasks", true);
   assert.match(result.status, /Running 2 \/ Queued 2/);
   assert.equal(result.sections.length, 1);
   assert.equal(result.sections[0].title, "");
   assert.deepEqual(result.sections[0].rows, [
-    ["Alcotester", "1"],
-    ["Alcotester-2", "0"],
+    ["runner-a", "1"],
+    ["runner-b", "0"],
     ["Offline", "0"],
+    ["Waiting", "1"],
     ["GitHub-hosted", "1"]
   ]);
   assert.equal(result.message, "Checked: " + localCheckedTime(complete.checkedAt));
@@ -77,15 +78,15 @@ test("task hover shows only running jobs by runner, then GitHub-hosted", () => {
 
   const partial = buildHoverDetails({ ...complete,
     coverage: { runners: true, jobs: false } }, "tasks", true);
-  assert.deepEqual(partial.sections[0].rows.map(row => row[1]), ["—", "—", "—", "—"]);
+  assert.deepEqual(partial.sections[0].rows.map(row => row[1]), ["—", "—", "—", "—", "—"]);
   assert.match(partial.status, /Running — \/ Queued —/);
 });
 
 test("large inventories keep tooltip bounded and declare omitted runners", () => {
   const many = Array.from({ length: 30 }, (_, i) => runner(i + 1, "r-" + i));
   const details = buildHoverDetails({ ...complete, runners: many }, "tasks", true);
-  assert.equal(details.sections[0].rows.length, 6);
-  assert.deepEqual(details.sections[0].rows.at(-2), ["More self-hosted", "+26"]);
+  assert.equal(details.sections[0].rows.length, 7);
+  assert.deepEqual(details.sections[0].rows.at(-3), ["More self-hosted", "+26"]);
   assert.deepEqual(details.sections[0].rows.at(-1), ["GitHub-hosted", "1"]);
   assert.equal(isHoverKind("unknown"), false);
   for (const kind of ["runners", "tasks", "billing"]) assert.equal(isHoverKind(kind), true);

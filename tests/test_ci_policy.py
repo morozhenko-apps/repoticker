@@ -1,6 +1,7 @@
 """CI structure plus real Git and actual Bash admission; no product mocks."""
 from pathlib import Path
 import os
+import importlib.util
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ class CIPolicyTests(unittest.TestCase):
 
     def test_GivenOrdinaryJobs_WhenParsed_ThenBudgetsDAGAndTrustRemainStrict(self):
         self.assertEqual(self.doc['permissions'], {'contents': 'read'})
+        self.assertEqual(self.doc['jobs']['scope']['permissions'], {'contents': 'read', 'actions': 'read', 'pull-requests': 'read'})
         self.assertEqual(set(self.doc['jobs']), set(SPEC['budgets']))
         self.assertEqual(self.doc['concurrency']['cancel-in-progress'], 'true')
         self.assertNotIn('paths', self.doc['on']['pull_request'])
@@ -168,5 +170,62 @@ class CIPolicyTests(unittest.TestCase):
                 self.assertEqual(step['with']['persist-credentials'],'false')
             if step.get('uses')==CACHE:
                 self.assertEqual(step['with']['save-if'],WRITER)
+
+
+class PreflightReuseTests(unittest.TestCase):
+    def test_exact_merge_and_fallback_matrix(self):
+        spec = importlib.util.spec_from_file_location('ci_pr_reuse', ROOT/'scripts/ci_pr_reuse.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        before, head, after, tested, tree = [c*40 for c in 'abcde']
+        repo = 'example/app'
+        merge_time = '2026-01-01T10:00:00Z'
+        done_time = '2026-01-01T09:59:00Z'
+        for case in ('exact', 'direct', 'different_tree', 'different_base', 'fork',
+                     'failed', 'skipped', 'late', 'missing_marker', 'wrong_parent',
+                     'missing_job', 'ambiguous', 'denied', 'manual'):
+            with self.subTest(case=case):
+                pr = {'state':'closed', 'number':42, 'merge_commit_sha':after,
+                      'merged_at':merge_time,
+                      'base':{'ref':'dev','sha':before,'repo':{'full_name':repo}},
+                      'head':{'ref':'feature','sha':head,'repo':{'full_name':repo}}}
+                run = {'id':8,'run_attempt':1,'event':'pull_request','status':'completed',
+                       'conclusion':'success','head_sha':head,'head_branch':'feature',
+                       'created_at':done_time,'display_title':f'preflight-pr-v1:42:{tested}'}
+                merge = {'sha':tested,'tree':{'sha':tree},'parents':[{'sha':before},{'sha':head}]}
+                target = {'sha':after,'tree':{'sha':tree}}
+                jobs = [{'name':name,'status':'completed','conclusion':'success',
+                         'completed_at':done_time} for name in sorted(module.JOBS)]
+                prs = [pr]
+                if case == 'direct': prs = []
+                if case == 'different_tree': target['tree']['sha'] = 'f'*40
+                if case == 'different_base': pr['base']['sha'] = 'f'*40
+                if case == 'fork': pr['head']['repo']['full_name'] = 'other/app'
+                if case == 'failed': run['conclusion'] = 'failure'
+                if case == 'skipped': jobs[0]['conclusion'] = 'skipped'
+                if case == 'late': jobs[0]['completed_at'] = '2026-01-01T10:01:00Z'
+                if case == 'missing_marker': run['display_title'] = 'ordinary PR'
+                if case == 'wrong_parent': merge['parents'][0]['sha'] = 'f'*40
+                if case == 'missing_job': jobs.pop()
+                if case == 'ambiguous': prs.append(dict(pr,number=43))
+                if case == 'manual': run['event'] = 'workflow_dispatch'
+                def read(path):
+                    if case == 'denied': raise PermissionError()
+                    if '/pulls?' in path: return prs
+                    if '/workflows/' in path: return {'workflow_runs':[run]}
+                    if path.endswith(after): return target
+                    if path.endswith(tested): return merge
+                    if '/attempts/1/jobs?' in path: return {'total_count':len(jobs),'jobs':jobs}
+                    raise AssertionError('Unexpected API request')
+                self.assertEqual(module.verified_pr_preflight(read,repo,'dev',before,after),
+                                 case == 'exact')
+
+    def test_no_network_for_manual_or_pr_events(self):
+        for event in ('workflow_dispatch', 'pull_request'):
+            proc = subprocess.run(['python3',str(ROOT/'scripts/ci_pr_reuse.py')],
+                                  env={**os.environ,'GITHUB_EVENT_NAME':event},
+                                  capture_output=True,text=True,timeout=5)
+            self.assertEqual(proc.returncode,1)
+            self.assertEqual(proc.stdout,'')
 
 if __name__=='__main__': unittest.main()

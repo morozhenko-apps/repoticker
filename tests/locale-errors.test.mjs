@@ -19,6 +19,10 @@ const monitorErrors = read("../apps/desktop/ui/github-errors.mjs");
 const git = read("../crates/repoticker-core/src/git.rs");
 
 const required = [
+  "Cannot save settings.",
+  "Cannot close Settings.",
+  "Cannot disconnect GitHub.",
+  "Relay cleanup could not be verified.",
   "Invalid repository list",
   "Invalid folder name",
   "System autostart registration could not be verified.",

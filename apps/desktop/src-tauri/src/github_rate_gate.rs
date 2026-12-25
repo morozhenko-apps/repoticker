@@ -29,7 +29,7 @@ fn monitor_interval_seconds(remaining: u64, reset_at: u64, now: u64, repositorie
     }
     // Estimate a full poll, leaving at least half the observed quota for
     // other clients sharing this user's budget. ETags may reduce actual use.
-    let requests = 3 * u64::from(repositories.clamp(1, 100)) + 3;
+    let requests = 6 * u64::from(repositories.clamp(1, 100)) + 3;
     requests
         .saturating_mul(window)
         .div_ceil((remaining / 2).max(1))
@@ -168,8 +168,8 @@ mod tests {
     #[test]
     fn remaining_budget_slows_monitoring_and_expires_at_reset() {
         let now = 100;
-        assert_eq!(monitor_interval_seconds(5000, 3700, now, 35), 156);
-        assert_eq!(monitor_interval_seconds(1000, 1900, now, 35), 389);
+        assert_eq!(monitor_interval_seconds(5000, 3700, now, 35), 307);
+        assert_eq!(monitor_interval_seconds(1000, 1900, now, 35), 767);
         assert_eq!(monitor_interval_seconds(1, 1900, now, 35), 1800);
         assert_eq!(monitor_interval_seconds(0, 1900, now, 35), 1800);
         assert_eq!(monitor_interval_seconds(0, 100, now, 35), 0);
@@ -181,10 +181,10 @@ mod tests {
         let gate = GitHubRateGate::default();
         gate.observe_budget(1, Some("100"), Some("1900"), 100);
         gate.observe_budget(1, Some("200"), Some("1900"), 100);
-        assert_eq!(gate.monitor_interval(1, 100, 1), 216);
+        assert_eq!(gate.monitor_interval(1, 100, 1), 324);
         assert_eq!(gate.monitor_interval(1, 100, 2), 0);
         gate.observe_budget(2, Some("1000"), Some("1900"), 100);
-        assert_eq!(gate.monitor_interval(1, 100, 2), 22);
+        assert_eq!(gate.monitor_interval(1, 100, 2), 33);
     }
 
     #[test]

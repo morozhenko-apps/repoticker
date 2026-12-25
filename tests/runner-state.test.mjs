@@ -40,6 +40,41 @@ test("GitHub-hosted labels are recognized without inventing plan capacity", () =
   assert.equal(classifyJobLane(job(4, "in_progress", null, 10), new Set([10])), "selfHosted");
 });
 
+test("GivenDocumentedStandardLabels_WhenClassifying_ThenRecognizesExactPublicAndPrivateImageNames", () => {
+  const documented = [
+    "ubuntu-slim", "ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04",
+    "ubuntu-22.04-arm", "ubuntu-24.04-arm", "ubuntu-26.04-arm",
+    "windows-latest", "windows-2022", "windows-2025", "windows-2025-vs2026",
+    "windows-11-arm", "windows-11-vs2026-arm",
+    "macos-latest", "macos-15", "macos-26", "macos-15-intel", "macos-26-intel", "xcode-27",
+  ];
+  for (const value of documented) {
+    assert.equal(isStandardGitHubHostedLabel(value), true, value);
+    assert.equal(isStandardGitHubHostedLabel(` ${value.toUpperCase()} `), true, value);
+    assert.equal(classifyJobLane(job(901, "queued", [value])), "githubHosted", value);
+    assert.equal(classifyJobLane(job(902, "queued", [value, "self-hosted"])), "selfHosted", value);
+    assert.equal(classifyJobLane(job(903, "in_progress", [value], 99), new Set([99])), "selfHosted", value);
+  }
+});
+
+test("GivenCustomOrUnknownOsLikeLabels_WhenClassifying_ThenDoesNotInventHostedAssignments", () => {
+  const arbitrary = [
+    "ubuntu-custom", "ubuntu-24.04-private", "ubuntu-99.99", "ubuntu-latest-gpu",
+    "windows-builder", "windows-2030", "windows-2025-private", "windows-11-arm-dev",
+    "macos-custom", "macos-42", "macos-26-intel-private", "xcode-custom",
+  ];
+  for (const value of arbitrary) {
+    assert.equal(isStandardGitHubHostedLabel(value), false, value);
+    assert.equal(classifyJobLane(job(904, "queued", [value])), "unknown", value);
+    assert.equal(classifyJobLane(job(905, "in_progress", [value], 99), new Set([99])), "selfHosted", value);
+  }
+  const observation = complete(arbitrary.map((value, index) => job(1000 + index, "queued", [value])));
+  assert.equal(observation.counts.queued, arbitrary.length);
+  assert.equal(observation.counts.queuedGitHubHosted, 0);
+  assert.equal(observation.counts.queuedUnclassified, arbitrary.length);
+  assert.equal(observation.coverage.queuedLanes, false);
+});
+
 test("capacity counts busy, idle and offline independently of all jobs", () => {
   const result = complete([]);
   assert.deepEqual([result.counts.busy, result.counts.idle, result.counts.offline], [1, 1, 1]);

@@ -1,6 +1,9 @@
 import { nextCardView, syncReadyCommitCount } from "./view.mjs";
 import { createNativeDragGesture } from "./native-drag.mjs";
 import { startGithubMonitoring } from "./github-monitor.mjs";
+import { actionsDetailsModel } from "./actions-details.mjs";
+import { detailText } from "./actions-details-i18n.mjs";
+import { renderActionsDetails } from "./actions-details-view.mjs";
 import { compactStatus } from "./status-metrics.mjs";
 import { cardLocale, cardText, cardNoticeText, metricAccessibleLabel } from "./card-i18n.mjs";
 import { mergeMonitorPresentation, reconcileScanPresentation } from "./monitor-presentation.mjs";
@@ -48,6 +51,33 @@ let lastMetricStatus = compactStatus(null);
 let busy = false;
 let fetchCancelling = false;
 let view = "compact";
+let detailState = null;
+let detailMessage = null;
+function paintActionsDrawer() {
+  const container = byId("actions-list");
+  if (!container) return;
+  if (view !== "actions") { container.replaceChildren(); return; }
+  renderActionsDetails(container, detailState, detailMessage, cardLanguage, url => {
+    // Recheck the latest scoped observation when the user activates a link.
+    const model = actionsDetailsModel(detailState);
+    if (!model || !Object.values(model.groups).flat().some(job => job.url === url)) return;
+    void invoke("open_actions_job", { url }).catch(showError);
+  });
+}
+function onDetailPresentation(state, message) {
+  detailState = state;
+  detailMessage = message;
+  paintActionsDrawer();
+}
+function syncActionsDrawer() {
+  const drawer = byId("actions-drawer");
+  if (!drawer) return;
+  drawer.hidden = view !== "actions";
+  document.querySelector(".quota-anchor").setAttribute("aria-pressed", String(view === "actions"));
+  byId("actions-title").textContent = detailText(cardLanguage, "title");
+  byId("close-actions").textContent = detailText(cardLanguage, "Close");
+  paintActionsDrawer();
+}
 let progress = null;
 let idleTimer = null;
 let cardVisible = false;
@@ -550,7 +580,8 @@ function setCardLanguage(language) {
   document.querySelector(".status-strip").setAttribute("aria-label",
     cardText(cardLanguage, "githubMetrics"));
   document.querySelector(".quota-anchor").setAttribute("aria-label",
-    cardText(cardLanguage, "billing"));
+    detailText(cardLanguage, "title") + " · " + cardText(cardLanguage, "billing"));
+  syncActionsDrawer();
   for (const item of repoMenu.querySelectorAll("[data-locale-key]"))
     item.textContent = cardText(cardLanguage, item.dataset.localeKey);
   byId("runner-status").querySelector(".metric-caption").textContent =
@@ -723,12 +754,13 @@ function resetView() {
   view = "compact";
   byId("card").dataset.view = "compact";
   byId("repo-drawer").hidden = true;
+  syncActionsDrawer();
   byId("show-repos").setAttribute("aria-pressed", "false");
   byId("show-repos").title = cardText(cardLanguage, "showRepos");
   hideRepoMenus();
 }
 async function openView(target) {
-  if (quotaExpanded) await setQuotaOpen(false);
+  if (hoveredKind || visibleKind || quotaExpanded) await setQuotaOpen(null);
   const desired = nextCardView(view, target);
   if (desired === view) return;
   try {
@@ -739,6 +771,8 @@ async function openView(target) {
     armAutoHide();
     byId("card").dataset.view = view;
     byId("repo-drawer").hidden = view !== "repos";
+    syncActionsDrawer();
+    if (view === "actions") byId("actions-list")?.focus();
     byId("show-repos").setAttribute("aria-pressed", String(view === "repos"));
     byId("show-repos").title = cardText(cardLanguage,
       view === "repos" ? "hideRepos" : "showRepos");
@@ -748,6 +782,18 @@ async function openView(target) {
   }
 }
 byId("show-repos").addEventListener("click", () => openView("repos"));
+const actionsAnchor = document.querySelector(".quota-anchor");
+actionsAnchor.addEventListener("click", () => openView("actions"));
+actionsAnchor.addEventListener("keydown", event => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    void openView("actions");
+  }
+});
+byId("close-actions")?.addEventListener("click", async () => {
+  await openView("actions");
+  actionsAnchor.focus();
+});
 byId("hide-card").addEventListener("click", async () => {
   try { await invoke("hide_card"); resetView(); }
   catch (error) { showError(error); }
@@ -767,7 +813,8 @@ document.addEventListener("keydown", event => {
     return;
   }
   if (event.key === "Escape") {
-    if (quotaExpanded) { void setQuotaOpen(false); return; }
+    if (view === "actions") { void openView("actions").then(() => actionsAnchor.focus()); return; }
+    if (quotaExpanded) { void setQuotaOpen(null); return; }
     if (view !== "compact") openView(view);
     else byId("hide-card").click();
   }
@@ -865,7 +912,7 @@ refresh();
 triggerMonitorRefresh = startGithubMonitoring({
   invoke, event: window.__TAURI__?.event, onError: showError,
   onStage: traceStartup, onRefreshState: monitorRefreshState,
-  onCiStatus: updateCiStatuses
+  onCiStatus: updateCiStatuses, onDetailPresentation
 });
 
 /* GTK Layer Shell receives physical Wayland relative-pointer events directly.

@@ -4,6 +4,10 @@
  */
 export const ERROR_TERMS = Object.freeze({
   "en": {
+    "Cannot save settings.": "Cannot save settings.",
+    "Cannot close Settings.": "Cannot close Settings.",
+    "Cannot disconnect GitHub.": "Cannot disconnect GitHub.",
+    "Relay cleanup could not be verified.": "Relay cleanup could not be verified.",
     "Invalid repository list": "Invalid repository list",
     "Invalid folder name": "Invalid folder name",
     "System autostart registration could not be verified.": "System autostart registration could not be verified.",
@@ -56,6 +60,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Cannot copy repository path to system clipboard"
   },
   "ru": {
+    "Cannot save settings.": "Не удалось сохранить настройки.",
+    "Cannot close Settings.": "Не удалось закрыть настройки.",
+    "Cannot disconnect GitHub.": "Не удалось отключить GitHub.",
+    "Relay cleanup could not be verified.": "Не удалось подтвердить очистку ретранслятора.",
     "Invalid repository list": "Неверный список репозиториев",
     "Invalid folder name": "Недопустимое имя папки",
     "System autostart registration could not be verified.": "Не удалось подтвердить регистрацию автозапуска в системе.",
@@ -108,6 +116,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Не удалось скопировать путь к репозиторию в системный буфер обмена"
   },
   "es": {
+    "Cannot save settings.": "No se pudieron guardar los ajustes.",
+    "Cannot close Settings.": "No se pudieron cerrar los ajustes.",
+    "Cannot disconnect GitHub.": "No se pudo desconectar GitHub.",
+    "Relay cleanup could not be verified.": "No se pudo verificar la limpieza del retransmisor.",
     "Invalid repository list": "Lista de repositorios no válida",
     "Invalid folder name": "Nombre de carpeta no válido",
     "System autostart registration could not be verified.": "No se pudo verificar el inicio automático en el sistema.",
@@ -160,6 +172,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "No se pudo copiar la ruta del repositorio al portapapeles del sistema"
   },
   "pt": {
+    "Cannot save settings.": "Não foi possível guardar as definições.",
+    "Cannot close Settings.": "Não foi possível fechar as definições.",
+    "Cannot disconnect GitHub.": "Não foi possível desligar o GitHub.",
+    "Relay cleanup could not be verified.": "Não foi possível verificar a limpeza do retransmissor.",
     "Invalid repository list": "Lista de repositórios inválida",
     "Invalid folder name": "Nome de pasta inválido",
     "System autostart registration could not be verified.": "Não foi possível verificar o registo do arranque automático.",
@@ -212,6 +228,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Não foi possível copiar o caminho do repositório para a área de transferência do sistema"
   },
   "de": {
+    "Cannot save settings.": "Einstellungen konnten nicht gespeichert werden.",
+    "Cannot close Settings.": "Einstellungen konnten nicht geschlossen werden.",
+    "Cannot disconnect GitHub.": "GitHub konnte nicht getrennt werden.",
+    "Relay cleanup could not be verified.": "Die Bereinigung des Relays konnte nicht überprüft werden.",
     "Invalid repository list": "Ungültige Repositoryliste",
     "Invalid folder name": "Ungültiger Ordnername",
     "System autostart registration could not be verified.": "Systemregistrierung für den Autostart konnte nicht überprüft werden.",
@@ -264,6 +284,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Der Repository-Pfad konnte nicht in die Systemzwischenablage kopiert werden"
   },
   "fr": {
+    "Cannot save settings.": "Impossible d’enregistrer les paramètres.",
+    "Cannot close Settings.": "Impossible de fermer les paramètres.",
+    "Cannot disconnect GitHub.": "Impossible de déconnecter GitHub.",
+    "Relay cleanup could not be verified.": "Impossible de vérifier le nettoyage du relais.",
     "Invalid repository list": "Liste de dépôts invalide",
     "Invalid folder name": "Nom de dossier invalide",
     "System autostart registration could not be verified.": "Impossible de vérifier l'enregistrement du démarrage automatique.",
@@ -316,6 +340,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Impossible de copier le chemin du dépôt dans le presse-papiers du système"
   },
   "it": {
+    "Cannot save settings.": "Impossibile salvare le impostazioni.",
+    "Cannot close Settings.": "Impossibile chiudere le impostazioni.",
+    "Cannot disconnect GitHub.": "Impossibile disconnettere GitHub.",
+    "Relay cleanup could not be verified.": "Impossibile verificare la pulizia del relay.",
     "Invalid repository list": "Elenco di repository non valido",
     "Invalid folder name": "Nome di cartella non valido",
     "System autostart registration could not be verified.": "Impossibile verificare la registrazione dell'avvio automatico.",
@@ -368,6 +396,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Impossibile copiare il percorso del repository negli appunti di sistema"
   },
   "pl": {
+    "Cannot save settings.": "Nie można zapisać ustawień.",
+    "Cannot close Settings.": "Nie można zamknąć ustawień.",
+    "Cannot disconnect GitHub.": "Nie można odłączyć GitHub.",
+    "Relay cleanup could not be verified.": "Nie można zweryfikować oczyszczenia przekaźnika.",
     "Invalid repository list": "Nieprawidłowa lista repozytoriów",
     "Invalid folder name": "Nieprawidłowa nazwa folderu",
     "System autostart registration could not be verified.": "Nie udało się zweryfikować rejestracji autostartu w systemie.",
@@ -420,6 +452,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Nie można skopiować ścieżki repozytorium do schowka systemowego"
   },
   "hi": {
+    "Cannot save settings.": "सेटिंग्स सहेजी नहीं जा सकीं।",
+    "Cannot close Settings.": "सेटिंग्स बंद नहीं की जा सकीं।",
+    "Cannot disconnect GitHub.": "GitHub को डिस्कनेक्ट नहीं किया जा सका।",
+    "Relay cleanup could not be verified.": "रिले की सफ़ाई सत्यापित नहीं हो सकी।",
     "Invalid repository list": "अमान्य रिपॉज़िटरी सूची",
     "Invalid folder name": "अमान्य फ़ोल्डर नाम",
     "System autostart registration could not be verified.": "सिस्टम में ऑटोस्टार्ट पंजीकरण की पुष्टि नहीं हो सकी।",
@@ -472,6 +508,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "रिपॉज़िटरी पथ सिस्टम क्लिपबोर्ड पर कॉपी नहीं हो सका"
   },
   "zh-Hant": {
+    "Cannot save settings.": "無法儲存設定。",
+    "Cannot close Settings.": "無法關閉設定。",
+    "Cannot disconnect GitHub.": "無法中斷 GitHub 連線。",
+    "Relay cleanup could not be verified.": "無法驗證中繼服務清理。",
     "Invalid repository list": "無效的儲存庫清單",
     "Invalid folder name": "無效的資料夾名稱",
     "System autostart registration could not be verified.": "無法確認系統已註冊自動啟動。",
@@ -524,6 +564,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "無法將儲存庫路徑複製到系統剪貼簿"
   },
   "ja": {
+    "Cannot save settings.": "設定を保存できませんでした。",
+    "Cannot close Settings.": "設定を閉じられませんでした。",
+    "Cannot disconnect GitHub.": "GitHub の接続を解除できませんでした。",
+    "Relay cleanup could not be verified.": "リレーのクリーンアップを確認できませんでした。",
     "Invalid repository list": "無効なリポジトリ一覧です",
     "Invalid folder name": "無効なフォルダー名です",
     "System autostart registration could not be verified.": "システムへの自動起動登録を確認できませんでした。",
@@ -576,6 +620,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "リポジトリのパスをシステムのクリップボードにコピーできません"
   },
   "nl": {
+    "Cannot save settings.": "Instellingen konden niet worden opgeslagen.",
+    "Cannot close Settings.": "Instellingen konden niet worden gesloten.",
+    "Cannot disconnect GitHub.": "GitHub kon niet worden losgekoppeld.",
+    "Relay cleanup could not be verified.": "Opschoning van de relay kon niet worden geverifieerd.",
     "Invalid repository list": "Ongeldige repositorylijst",
     "Invalid folder name": "Ongeldige mapnaam",
     "System autostart registration could not be verified.": "De registratie voor automatisch starten kon niet worden gecontroleerd.",
@@ -628,6 +676,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Het repositorypad kon niet naar het systeemklembord worden gekopieerd"
   },
   "sv": {
+    "Cannot save settings.": "Det gick inte att spara inställningarna.",
+    "Cannot close Settings.": "Det gick inte att stänga inställningarna.",
+    "Cannot disconnect GitHub.": "Det gick inte att koppla från GitHub.",
+    "Relay cleanup could not be verified.": "Rensningen av reläet kunde inte verifieras.",
     "Invalid repository list": "Ogiltig lista över kodförråd",
     "Invalid folder name": "Ogiltigt mappnamn",
     "System autostart registration could not be verified.": "Det gick inte att verifiera registreringen för automatisk start.",
@@ -680,6 +732,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Det gick inte att kopiera sökvägen till kodförrådet till systemets urklipp"
   },
   "tr": {
+    "Cannot save settings.": "Ayarlar kaydedilemedi.",
+    "Cannot close Settings.": "Ayarlar kapatılamadı.",
+    "Cannot disconnect GitHub.": "GitHub bağlantısı kesilemedi.",
+    "Relay cleanup could not be verified.": "Aktarıcı temizliği doğrulanamadı.",
     "Invalid repository list": "Geçersiz depo listesi",
     "Invalid folder name": "Geçersiz klasör adı",
     "System autostart registration could not be verified.": "Sistem otomatik başlatma kaydı doğrulanamadı.",
@@ -732,6 +788,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Depo yolu sistem panosuna kopyalanamadı"
   },
   "ko": {
+    "Cannot save settings.": "설정을 저장하지 못했습니다.",
+    "Cannot close Settings.": "설정을 닫지 못했습니다.",
+    "Cannot disconnect GitHub.": "GitHub 연결을 해제하지 못했습니다.",
+    "Relay cleanup could not be verified.": "릴레이 정리를 확인하지 못했습니다.",
     "Invalid repository list": "잘못된 저장소 목록",
     "Invalid folder name": "잘못된 폴더 이름",
     "System autostart registration could not be verified.": "시스템 자동 시작 등록을 확인하지 못했습니다.",
@@ -784,6 +844,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "저장소 경로를 시스템 클립보드에 복사할 수 없습니다"
   },
   "bn": {
+    "Cannot save settings.": "সেটিংস সংরক্ষণ করা যায়নি।",
+    "Cannot close Settings.": "সেটিংস বন্ধ করা যায়নি।",
+    "Cannot disconnect GitHub.": "GitHub বিচ্ছিন্ন করা যায়নি।",
+    "Relay cleanup could not be verified.": "রিলে পরিষ্কার করা হয়েছে কি না যাচাই করা যায়নি।",
     "Invalid repository list": "অবৈধ রিপোজিটরি তালিকা",
     "Invalid folder name": "অবৈধ ফোল্ডার নাম",
     "System autostart registration could not be verified.": "সিস্টেমে স্বয়ংক্রিয় চালুর নিবন্ধন যাচাই করা যায়নি।",
@@ -836,6 +900,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "রিপোজিটরির পাথ সিস্টেম ক্লিপবোর্ডে কপি করা যায়নি"
   },
   "th": {
+    "Cannot save settings.": "ไม่สามารถบันทึกการตั้งค่าได้",
+    "Cannot close Settings.": "ไม่สามารถปิดการตั้งค่าได้",
+    "Cannot disconnect GitHub.": "ไม่สามารถยกเลิกการเชื่อมต่อ GitHub ได้",
+    "Relay cleanup could not be verified.": "ไม่สามารถตรวจสอบการล้างข้อมูลรีเลย์ได้",
     "Invalid repository list": "รายการคลังโค้ดไม่ถูกต้อง",
     "Invalid folder name": "ชื่อโฟลเดอร์ไม่ถูกต้อง",
     "System autostart registration could not be verified.": "ตรวจสอบการลงทะเบียนเริ่มอัตโนมัติของระบบไม่ได้",
@@ -888,6 +956,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "ไม่สามารถคัดลอกพาธของคลังโค้ดไปยังคลิปบอร์ดของระบบได้"
   },
   "id": {
+    "Cannot save settings.": "Tidak dapat menyimpan pengaturan.",
+    "Cannot close Settings.": "Tidak dapat menutup pengaturan.",
+    "Cannot disconnect GitHub.": "Tidak dapat memutuskan sambungan GitHub.",
+    "Relay cleanup could not be verified.": "Pembersihan relay tidak dapat diverifikasi.",
     "Invalid repository list": "Daftar repositori tidak valid",
     "Invalid folder name": "Nama folder tidak valid",
     "System autostart registration could not be verified.": "Pendaftaran mulai otomatis sistem tidak dapat diverifikasi.",
@@ -940,6 +1012,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Jalur repositori tidak dapat disalin ke papan klip sistem"
   },
   "fil": {
+    "Cannot save settings.": "Hindi ma-save ang mga setting.",
+    "Cannot close Settings.": "Hindi maisara ang mga setting.",
+    "Cannot disconnect GitHub.": "Hindi madiskonekta ang GitHub.",
+    "Relay cleanup could not be verified.": "Hindi ma-verify ang paglilinis ng relay.",
     "Invalid repository list": "Hindi valid ang listahan ng repository",
     "Invalid folder name": "Hindi valid ang pangalan ng folder",
     "System autostart registration could not be verified.": "Hindi ma-verify ang system autostart registration.",
@@ -992,6 +1068,10 @@ export const ERROR_TERMS = Object.freeze({
     "Cannot copy repository path to system clipboard": "Hindi makopya ang path ng repository sa clipboard ng system"
   },
   "ar": {
+    "Cannot save settings.": "تعذّر حفظ الإعدادات.",
+    "Cannot close Settings.": "تعذّر إغلاق الإعدادات.",
+    "Cannot disconnect GitHub.": "تعذّر قطع اتصال GitHub.",
+    "Relay cleanup could not be verified.": "تعذّر التحقق من إزالة بيانات المرحّل.",
     "Invalid repository list": "قائمة المستودعات غير صالحة",
     "Invalid folder name": "اسم المجلد غير صالح",
     "System autostart registration could not be verified.": "تعذّر التحقق من تسجيل التشغيل التلقائي في النظام.",

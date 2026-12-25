@@ -75,3 +75,21 @@ Before the first distribution write, read the current updater pointer and both A
 Keep platform-native and strict quality acceptance separate from source checks. Temporary GitHub Actions transport is public-readable and expires after one day. Upload only the exact distributable files, their checksums and a strictly validated public package descriptor. The aggregate gate freezes both artifact IDs, package SHA-256 values, source revision, version, selected platforms, disabled macOS and finalized notes in an immutable temporary manifest. Verify the manifest digest and package identities before signing or distribution; recheck the same manifest and tagged notes before GitHub metadata delivery. The publisher's verified readback receipt and metadata job result are temporary workflow state. Delete the two package archives and the manifest by exact ID after both deliveries; retries after expiry require provider reconciliation. No private signing keys, credentials, secret-bearing configuration, raw logs or debug files may enter transport. The public updater pointer remains permanent. Source and offline checks do not prove the absence of secrets inside compiled binaries or native acceptance.
 
 Documentation of a published release is separate from confirmation that any website, installation redirect or application update is live. Those external paths must be checked independently.
+
+## Independent COPR preparation
+
+The product-owned `copr-release.yml` accepts an explicit completed protected
+tag release run, verifies the canonical public schema 2 pointer and exact
+published x86-64 TAR.GZ identity, and builds/reads back its source RPM. The
+first stage is read-only except for a one-day Actions artifact containing the
+verified SRPM, checksum and minimal prepared-not-submitted receipt. It cannot
+publish to COPR or modify the primary release, and requires no provider
+credentials. An existing legacy release or a release missing the verified
+TAR.GZ must be refused, not reconstructed from a development candidate.
+
+COPR is not an enabled public channel until its separately protected writer,
+provider readback and native acceptance succeed. Expect and reconcile each
+enabled store independently against its actual version; a missing workflow,
+failed build or delayed provider acceptance is not implicit success. Preserve
+the verified direct hub and existing signing. See the [common distribution
+contract](https://github.com/morozhenko-apps/security/blob/dev/docs/RELEASE_CONTRACT.md#multi-channel-distribution-and-public-download-metadata).

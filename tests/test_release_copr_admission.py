@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import copr_release_admission as admission
 from copr_release_admission import PROFILES, admit, download
 from public_release_manifest import BASE, registry
 
@@ -75,6 +77,60 @@ class CoprReleaseAdmissionTests(unittest.TestCase):
                         api[f'repos/{repo}/git/ref/tags/v1.2.3']['object']={'type':'tag','sha':sha}
                         api[f'repos/{repo}/git/tags/{sha}']={'sha':sha,'tag':'v1.2.2','object':{'type':'commit','sha':manifest['commit']}}
                     with self.assertRaises(ValueError):self.evaluate(product,repo,manifest,api,rid)
+
+    def test_given_only_the_recovered_published_run_when_admitted_then_exact_proof_is_required(self):
+        repo, original, api = self.fixture("RepoTicker")
+        run = api.pop(f"repos/{repo}/actions/runs/17")
+        api.pop(f"repos/{repo}/git/ref/tags/v1.2.3")
+        run.update(id=int(admission.RECOVERED_RUN), conclusion="failure",
+                   run_attempt=admission.RECOVERED_ATTEMPT, head_sha=admission.RECOVERED_COMMIT,
+                   head_branch=admission.RECOVERED_TAG)
+        original.update(version="1.2.0", tag=admission.RECOVERED_TAG, commit=admission.RECOVERED_COMMIT)
+        for item in original["files"]:
+            item["url"] = item["url"].replace("1.2.3", "1.2.0")
+        endpoint = f"repos/{repo}/actions/runs/{admission.RECOVERED_RUN}"
+        jobs_endpoint = f"{endpoint}/attempts/{admission.RECOVERED_ATTEMPT}/jobs?per_page=100"
+        artifacts_endpoint = f"{endpoint}/artifacts?per_page=100"
+        metadata_endpoint = f"repos/{repo}/releases/tags/{admission.RECOVERED_TAG}"
+        jobs = [dict(id=i, name=name, status="completed", conclusion=result,
+                     run_id=int(admission.RECOVERED_RUN), run_attempt=admission.RECOVERED_ATTEMPT,
+                     head_sha=admission.RECOVERED_COMMIT)
+                for i, (name,result) in enumerate(admission.RECOVERED_JOBS.items(), 1)]
+        api[endpoint] = run
+        api[jobs_endpoint] = dict(total_count=len(jobs), jobs=jobs)
+        api[artifacts_endpoint] = dict(total_count=0, artifacts=[])
+        api[metadata_endpoint] = dict(tag_name=admission.RECOVERED_TAG, draft=False, prerelease=False, assets=[])
+        api[f"repos/{repo}/git/ref/tags/{admission.RECOVERED_TAG}"] = {
+            "ref": "refs/tags/" + admission.RECOVERED_TAG,
+            "object": {"type": "commit", "sha": admission.RECOVERED_COMMIT}}
+        digest = hashlib.sha256(json.dumps(original).encode()).hexdigest()
+        with patch.object(admission, "RECOVERED_POINTER_SHA", digest):
+            _, state, item = self.evaluate("RepoTicker", repo, original, api, admission.RECOVERED_RUN)
+            self.assertEqual(state, original)
+            self.assertEqual(item["format"], "tar.gz")
+            scenarios = [
+                ("attempt", lambda a: a[endpoint].update(run_attempt=3)),
+                ("other-failure", lambda a: a[jobs_endpoint]["jobs"][0].update(conclusion="failure")),
+                ("missing-job", lambda a: a[jobs_endpoint]["jobs"].pop()),
+                ("duplicate-job", lambda a: a[jobs_endpoint]["jobs"].__setitem__(1, a[jobs_endpoint]["jobs"][0])),
+                ("wrong-job-attempt", lambda a: a[jobs_endpoint]["jobs"][0].update(run_attempt=1)),
+                ("wrong-job-source", lambda a: a[jobs_endpoint]["jobs"][0].update(head_sha="f"*40)),
+                ("wrong-job-run", lambda a: a[jobs_endpoint]["jobs"][0].update(run_id=17)),
+                ("unknown-job", lambda a: a[jobs_endpoint]["jobs"][0].update(name="other")),
+                ("partial-cleanup", lambda a: a[artifacts_endpoint].update(total_count=1, artifacts=[{"id":1}])),
+                ("unpublished-metadata", lambda a: a[metadata_endpoint].update(draft=True)),
+                ("unexpected-binary", lambda a: a[metadata_endpoint].update(assets=[{"id":1}])),
+            ]
+            for name, mutate in scenarios:
+                with self.subTest(name=name):
+                    corrupt = deepcopy(api)
+                    mutate(corrupt)
+                    with self.assertRaises(ValueError):
+                        self.evaluate("RepoTicker",repo,original,corrupt,admission.RECOVERED_RUN)
+            changed = deepcopy(original)
+            changed["files"][-1]["sha256"] = "e"*64
+            with self.assertRaises(ValueError):
+                self.evaluate("RepoTicker",repo,changed,api,admission.RECOVERED_RUN)
 
     def test_given_exact_bytes_when_download_then_validate_and_never_overwrite(self):
         data=b'tested artifact'

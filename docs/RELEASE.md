@@ -90,7 +90,12 @@ first stage is read-only except for a one-day Actions artifact containing the
 verified SRPM, checksum and minimal prepared-not-submitted receipt. It cannot
 publish to COPR or modify the primary release, and requires no provider
 credentials. An existing legacy release or a release missing the verified
-TAR.GZ must be refused, not reconstructed from a development candidate.
+TAR.GZ must be refused, not reconstructed from a development candidate. The temporarily recovered RepoTicker 1.2.0 run is the only exception to
+whole-run success: all exact build and publication jobs succeeded, the sole
+failed cleanup was corrected and all temporary transfers were independently
+verified absent. Pin the verified public pointer and exact run attempt; refuse
+any changed pointer, job set, source or residual artifact. Remove this exception
+after the next accepted release. Provider submission approval remains separate.
 
 The separately protected first writer is manual and disabled by default. It
 requires the reviewed main ref, explicit first-submit selection, an enabled

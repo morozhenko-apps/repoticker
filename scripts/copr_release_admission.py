@@ -25,6 +25,24 @@ PROFILES = {
 }
 MAX_JSON = 1024 * 1024
 
+# Temporary owner-approved recovery of the one published release whose only
+# failed stage was the obsolete cleanup file allowlist. Remove at next release.
+RECOVERED_RUN = "51767811678"
+RECOVERED_ATTEMPT = 2
+RECOVERED_TAG = "v1.2.0"
+RECOVERED_COMMIT = "4c5dc07a3ef4a1774e91ded0566da90369ea9afc"
+RECOVERED_POINTER_SHA = "2a8c369abdec105c9a6c78ee83f399011536528682877c1423bd35d1b954badb"
+RECOVERED_JOBS = {
+    "validate": "success",
+    "macOS stub (Apple Developer account unavailable)": "skipped",
+    "Windows x64 NSIS": "success",
+    "Linux amd64 DEB, AppImage, TAR.GZ and RPM": "success",
+    "build-gate": "success",
+    "publish": "success",
+    "github-release": "success",
+    "cleanup": "failure",
+}
+
 
 def require(condition, category):
     if not condition:
@@ -63,16 +81,49 @@ def read_pointer(product):
     return raw
 
 
+def verify_recovered_release(run, raw, api, repository):
+    require(run.get("run_attempt") == RECOVERED_ATTEMPT and
+            run.get("head_sha") == RECOVERED_COMMIT and run.get("head_branch") == RECOVERED_TAG and
+            hashlib.sha256(raw).hexdigest() == RECOVERED_POINTER_SHA, "recovery-identity")
+    endpoint = f"repos/{repository}/actions/runs/{RECOVERED_RUN}"
+    result = api(f"{endpoint}/attempts/{RECOVERED_ATTEMPT}/jobs?per_page=100")
+    jobs = result.get("jobs")
+    require(result.get("total_count") == len(RECOVERED_JOBS) and
+            isinstance(jobs, list) and len(jobs) == len(RECOVERED_JOBS) and
+            all(isinstance(job, dict) for job in jobs), "recovery-job-set")
+    require(len({job.get("id") for job in jobs}) == len(RECOVERED_JOBS) and
+            len({job.get("name") for job in jobs}) == len(RECOVERED_JOBS) and
+            all(type(job.get("id")) is int and job["id"] > 0 and
+                job.get("status") == "completed" and
+                job.get("run_id") == int(RECOVERED_RUN) and
+                job.get("run_attempt") == RECOVERED_ATTEMPT and
+                job.get("head_sha") == RECOVERED_COMMIT and
+                job.get("name") in RECOVERED_JOBS and
+                job.get("conclusion") == RECOVERED_JOBS[job["name"]] for job in jobs),
+            "recovery-job-result")
+    artifacts = api(f"{endpoint}/artifacts?per_page=100")
+    require(artifacts.get("total_count") == 0 and artifacts.get("artifacts") == [],
+            "recovery-cleanup")
+    release = api(f"repos/{repository}/releases/tags/{RECOVERED_TAG}")
+    require(release.get("tag_name") == RECOVERED_TAG and release.get("draft") is False and
+            release.get("prerelease") is False and release.get("assets") == [],
+            "recovery-metadata")
+
+
 def admit(product, repository, run_id, *, api=read_api, pointer=read_pointer):
     require(product in PROFILES and repository == PROFILES[product][0], "product-repository")
     require(re.fullmatch(r"[1-9][0-9]{0,19}", run_id), "run-id")
     run = api(f"repos/{repository}/actions/runs/{run_id}")
+    recovered = (product == "RepoTicker" and run_id == RECOVERED_RUN and
+                 isinstance(run, dict) and run.get("conclusion") == "failure")
     require(isinstance(run, dict) and run.get("id") == int(run_id) and
-            run.get("status") == "completed" and run.get("conclusion") == "success" and
+            run.get("status") == "completed" and (run.get("conclusion") == "success" or recovered) and
             run.get("event") == "push" and run.get("path", "").split("@", 1)[0] == PROFILES[product][1] and
             (run.get("head_repository") or {}).get("full_name", "").lower() == repository.lower(),
             "release-run")
     raw = pointer(product)
+    if recovered:
+        verify_recovered_release(run, raw, api, repository)
     manifest = parse(raw, product)
     tag, commit = manifest["tag"], manifest["commit"]
     require(run.get("head_sha") == commit and run.get("head_branch") == tag, "release-source")

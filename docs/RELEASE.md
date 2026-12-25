@@ -30,7 +30,7 @@ on a supported Linux environment before enabling official delivery. Do not
 change the current public v1 manifest, signed APT, protected release artifact
 set, direct URLs or store submissions in this candidate stage.
 
-The shared native RPM transaction gate uses the official Fedora 45 Linux amd64 image pinned by manifest digest. The old immutable image became unavailable before the transaction could start; the replacement official manifest and config identity were independently verified. Keep the existing Fedora major, signatures, RPM checks and separate Tumbleweed gate. This is a runner prerequisite repair, not proof of package installation. See [Security's distribution plan](https://github.com/morozhenko-apps/security/blob/dev/plans/DISTRIBUTION.md).
+The native RPM transaction runs on GitHub-hosted dev candidates and the exact-version tag-push release workflow after main-head admission; arbitrary branches, mismatched tags and non-release tag workflows remain refused. The shared native RPM transaction gate uses the official Fedora 45 Linux amd64 image pinned by manifest digest. The old immutable image became unavailable before the transaction could start; the replacement official manifest and config identity were independently verified. Keep the existing Fedora major, signatures, RPM checks and separate Tumbleweed gate. This is a runner prerequisite repair, not proof of package installation. See [Security's distribution plan](https://github.com/morozhenko-apps/security/blob/dev/plans/DISTRIBUTION.md).
 
 ## Linux RPM candidate
 

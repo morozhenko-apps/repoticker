@@ -14,6 +14,19 @@ The distribution contains a Linux DEB package, Linux AppImage and Windows NSIS i
 
 The next candidate includes one upstream `com.morozhenko.repoticker.metainfo.xml` for native software-center discovery. Keep the existing application ID, `repoticker.desktop`, executable and truthful tray-led interaction. The release version bump must also add its truthful AppStream release entry. Keep the candidate version, latest AppStream entry, Cargo lock and release notes aligned; bundle fixtures must use the current candidate version, not a previously published version. Validate the component offline, include identical metadata in DEB/AppImage and propagate its exact bytes and mode into the derived archive, RPM and eligible channel recipes. The previous published package and hash remain unchanged; compatibility checks for previously frozen artifacts continue to admit their exact historical inventory. Do not enable a new store or reinterpret the package format as a Flathub submission.
 
+A separate opt-in generic desktop metadata export is available via
+`python3 scripts/export_desktop_metadata.py --output <new-staging-directory>`.
+It derives the reverse-DNS desktop filename, icon names and AppStream launchable
+from the same current source component ID, bundled icon PNGs and release
+metadata. The export validates the source identity, current release entry and
+actual icon dimensions and preserves the existing source metadata except for
+the launchable reference. Use it as mutually exclusive downstream packaging
+input only, not as an additional installed launcher alongside the native
+packages. The output contains metadata only, not binaries, installer or store
+submission files. The existing native packaging and app launch, tray and
+autostart behavior remain unchanged. No channel availability or approval is
+implied.
+
 ## Linux archive candidate
 
 The existing unpublished Linux acceptance job may package a TAR.GZ candidate

@@ -1,0 +1,66 @@
+# Rust
+/target/
+**/target/
+**/*.rs.bk
+
+# Generated platform assets
+**/gen/schemas/
+**/gen/apple/
+**/gen/android/
+**/.tauri/
+
+# Node, frontend and IDE
+**/node_modules/
+**/dist/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local state and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.sqlite
+*.sqlite-*
+.local/
+
+# Application workspace lockfile is committed to guarantee repeatable releases.
+# Run cargo generate-lockfile and git add Cargo.lock before tagging.
+
+# Python release test artifacts
+__pycache__/
+*.py[cod]
+
+# Local editor and assistant state; neutral repository guides stay versioned
+.vs/
+*.code-workspace
+.cursor/
+.claude/
+.codex/
+.gemini/
+.aider*
+.continue/
+.windsurf/
+.github/agents/
+.github/instructions/
+.github/copilot-instructions.md
+.cursorrules
+.cursorignore
+.windsurfrules
+CLAUDE.md
+GEMINI.md
+
+# Local relay development credentials/provider state
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Retired internal audit working documents (retained in Git history)
+/docs/mode-b/
+/docs/MODE_B_*.md
+/docs/POST_1_0_UI_REGRESSIONS.md

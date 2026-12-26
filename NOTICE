@@ -1,0 +1,18 @@
+RepoTicker
+Copyright 2026 Stanislav Moseyko (morozhenko)
+Project website: https://morozhenko.com
+
+RepoTicker was originally developed by Stanislav Moseyko, known as morozhenko.
+
+This product includes software developed for the RepoTicker project and is
+licensed under the Apache License, Version 2.0. See LICENSE for the full terms.
+
+If you distribute a modified version containing this work, retain the
+applicable copyright, attribution and NOTICE information as required by
+Section 4 of the Apache License, Version 2.0. This notice does not require
+use of the original author's name or logo to endorse derivative products.
+
+The Tauri-bundled GStreamer asset protocol plugin is licensed under MIT OR
+Apache-2.0; this distribution uses the Apache-2.0 option.
+Copyright 2026 The Tauri Programme in the Commons Conservancy.
+Source: https://github.com/tauri-apps/tauri-gstreamer-plugin

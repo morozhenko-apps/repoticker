@@ -1,0 +1,43 @@
+name: RepoTicker WinGet updates
+on:
+  workflow_run:
+    workflows: ["Desktop release candidate"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: Completed verified release workflow run ID
+        required: true
+        type: string
+      submit:
+        description: Submit the validated package to WinGet
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  update:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       vars.WINGET_UPDATES_ENABLED == 'true')
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/winget-update-reusable.yml
+    with:
+      implementation_ref: ${{ github.sha }}
+      package: morozhenko.RepoTicker
+      release_workflow: .github/workflows/desktop-release-candidates.yml
+      release_run_id: ${{ github.event_name == 'workflow_run' && format('{0}', github.event.workflow_run.id) || inputs.release_run_id }}
+      pointer_style: hashed
+      installer_type: nullsoft
+      scope: user
+      notes_style: github
+      submission_owner: rudExtremo
+      submit: ${{ github.ref == 'refs/heads/main' && vars.WINGET_AUTO_SUBMIT == 'true' && (github.event_name == 'workflow_run' || inputs.submit) }}
+    secrets:
+      submission_token: ${{ secrets.WINGET_SUBMIT_TOKEN }}

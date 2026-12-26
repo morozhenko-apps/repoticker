@@ -1,4 +1,0 @@
-{
-  "version": "1.2.0",
-  "notes": "The GitHub Actions panel now shows job and runner details, including workflow, branch, active step and required labels. Waiting and queued jobs are distinguished, and incomplete activity data is marked unknown. Git synchronization is safer during active operations; account switching, repository discovery and temporary monitoring failures are handled more reliably. Adds Linux TAR.GZ and RPM packages alongside DEB and AppImage."
-}

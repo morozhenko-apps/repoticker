@@ -1,7 +1,10 @@
-//! Native-only login launch. OS startup state is authoritative; no config copy.
+//! Package-specific login launch. OS startup state is authoritative; no config copy.
+#[cfg(not(feature = "snap-autostart"))]
 use tauri::AppHandle;
+#[cfg(not(feature = "snap-autostart"))]
 use tauri_plugin_autostart::ManagerExt;
 
+#[cfg(not(feature = "snap-autostart"))]
 #[tauri::command]
 pub(crate) fn autostart_is_enabled(app: AppHandle) -> Result<bool, String> {
     app.autolaunch()
@@ -9,6 +12,7 @@ pub(crate) fn autostart_is_enabled(app: AppHandle) -> Result<bool, String> {
         .map_err(|_| "System autostart state unavailable.".into())
 }
 
+#[cfg(not(feature = "snap-autostart"))]
 #[tauri::command]
 pub(crate) fn autostart_set_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
     let manager = app.autolaunch();
@@ -36,4 +40,23 @@ pub(crate) fn autostart_set_enabled(app: AppHandle, enabled: bool) -> Result<boo
             Err("Cannot verify system autostart registration.".into())
         }
     }
+}
+
+#[cfg(feature = "snap-autostart")]
+#[tauri::command]
+pub(crate) fn autostart_is_enabled() -> Result<bool, String> {
+    crate::snap_autostart::Registration::from_environment(|name| std::env::var_os(name))
+        .and_then(|registration| registration.is_enabled())
+        .map_err(|_| "System autostart state unavailable.".into())
+}
+
+#[cfg(feature = "snap-autostart")]
+#[tauri::command]
+pub(crate) fn autostart_set_enabled(enabled: bool) -> Result<bool, String> {
+    let registration =
+        crate::snap_autostart::Registration::from_environment(|name| std::env::var_os(name))
+            .map_err(|_| "System autostart state unavailable.".to_owned())?;
+    registration
+        .set_enabled(enabled)
+        .map_err(|_| "System autostart registration failed.".into())
 }

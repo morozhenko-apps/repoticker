@@ -11,6 +11,7 @@ build = "build.rs"
 default = ["native-keyring"]
 native-keyring = ["dep:keyring"]
 snap-portal = ["dep:libsecret", "dep:zeroize"]
+snap-autostart = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

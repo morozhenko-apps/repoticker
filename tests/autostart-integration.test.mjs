@@ -53,3 +53,21 @@ test("Settings offers keyboard-accessible EN/RU login launch, default disabled",
   assert.match(controller, /autostartChanged/);
   assert.doesNotMatch(controller, /__TAURI__\.autostart/);
 });
+
+test("Snap login adapter is explicitly selected without registering native startup", () => {
+  const manifest = read("../apps/desktop/src-tauri/Cargo.toml");
+  const native = read("../apps/desktop/src-tauri/src/autostart.rs");
+  const main = read("../apps/desktop/src-tauri/src/main.rs");
+  const snap = read("../apps/desktop/src-tauri/src/snap_autostart.rs");
+  const preflight = read("../.github/workflows/preflight.yml");
+  assert.match(manifest, /default = \["native-keyring"\]/);
+  assert.match(manifest, /snap-autostart = \[\]/);
+  assert.match(main, /#\[cfg\(not\(feature = "snap-autostart"\)\)\]\s*let builder = builder\.plugin\(\s*tauri_plugin_autostart/);
+  assert.match(native, /#\[cfg\(not\(feature = "snap-autostart"\)\)\]\s*#\[tauri::command\]\s*pub\(crate\) fn autostart_is_enabled\(app: AppHandle\)/);
+  assert.match(native, /#\[cfg\(feature = "snap-autostart"\)\]\s*#\[tauri::command\]\s*pub\(crate\) fn autostart_set_enabled\(enabled: bool\)/);
+  assert.match(snap, /get\("SNAP_USER_DATA"\)/);
+  assert.match(snap, /const MARKER_NAME: &str = "repoticker\.desktop"/);
+  assert.match(snap, /Exec=repoticker\\n/);
+  assert.doesNotMatch(snap, /get\("HOME"\)|current_exe\(|\.autolaunch\(/);
+  assert.match(preflight, /cargo check --locked -p repoticker --features snap-autostart/);
+});

@@ -5,6 +5,10 @@
 //! RepoTicker desktop: local-only roots, Git provider and tray card.
 mod app_icon;
 mod autostart;
+#[cfg(all(target_os = "linux", any(feature = "snap-autostart", test)))]
+mod snap_autostart;
+#[cfg(all(feature = "snap-autostart", not(target_os = "linux")))]
+compile_error!("The Snap login adapter is Linux-only");
 mod ci_notifications;
 mod github_api;
 mod github_etag_cache;
@@ -2129,17 +2133,19 @@ fn main() {
     #[cfg(target_os = "linux")]
     configure_gdk_for_native_wayland();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must precede all other plugins so a second launch never reaches setup.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .app_name("RepoTicker")
-                .build(),
-        )
+        .plugin(tauri_plugin_notification::init());
+    #[cfg(not(feature = "snap-autostart"))]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .app_name("RepoTicker")
+            .build(),
+    );
+    builder
         .manage(OperationLock::default())
         .manage(ActiveFetch::default())
         .manage(RemoteFetchState::default())

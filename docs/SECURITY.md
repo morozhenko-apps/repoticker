@@ -35,8 +35,10 @@ GitHub API input/output is restricted to approved endpoints and bounded data. Pe
 
 ## Confined Snap credential adapter
 
-The optional Linux-only `snap-portal` build keeps the GitHub OAuth lease
-(access and refresh together) and relay credential in distinct fixed-purpose
+The optional Linux-only `snap-portal` build (`--no-default-features
+--features snap-portal`) excludes the default native keyring dependency and
+keeps the GitHub OAuth lease (access and refresh together) and relay credential
+in distinct fixed-purpose
 entries within the per-application encrypted libsecret file backend. It is not
 a native keyring replacement and is not enabled in the ordinary desktop build.
 The confined entrypoint must select this backend explicitly, keep HOME and

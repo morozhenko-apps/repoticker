@@ -10,9 +10,12 @@ test("confined Secret portal is Linux opt-in and separate from native packaging"
   const preflight = read(".github/workflows/preflight.yml");
   assert.match(cargo, /snap-portal = \["dep:libsecret", "dep:zeroize"\]/);
   assert.match(cargo, /libsecret = \{[^}]*optional = true/);
+  assert.match(cargo, /default = \["native-keyring"\]/);
+  assert.match(cargo, /native-keyring = \["dep:keyring"\]/);
+  assert.match(cargo, /keyring = \{[^}]*optional = true/);
   assert.doesNotMatch(cargo, /default\s*=\s*\[[^\]]*snap-portal/);
   assert.match(main, /#\[cfg\(all\(feature = "snap-portal", target_os = "linux"\)\)\]\s*mod snap_portal/);
-  assert.match(preflight, /cargo test --locked -p repoticker --features snap-portal snap_portal::tests/);
+  assert.match(preflight, /cargo test --locked -p repoticker --no-default-features --features snap-portal snap_portal::tests/);
   for (const path of [".github/workflows/desktop-release-candidates.yml", ".github/workflows/desktop-acceptance-candidates.yml"]) {
     assert.doesNotMatch(read(path), /snap-portal/);
   }

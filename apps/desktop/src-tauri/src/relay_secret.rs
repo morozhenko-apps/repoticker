@@ -5,9 +5,9 @@ use std::sync::{
 };
 use tauri::{AppHandle, Manager};
 
-#[cfg(not(feature = "snap-portal"))]
+#[cfg(any(not(feature = "snap-portal"), test))]
 const SERVICE: &str = "com.morozhenko.repoticker.relay";
-#[cfg(not(feature = "snap-portal"))]
+#[cfg(any(not(feature = "snap-portal"), test))]
 const ACCOUNT: &str = "personal-hybrid-client-v1";
 
 #[derive(Default)]

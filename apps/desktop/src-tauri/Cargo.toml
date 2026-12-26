@@ -8,6 +8,8 @@ description = "RepoTicker lightweight desktop Git and CI companion"
 build = "build.rs"
 
 [features]
+default = ["native-keyring"]
+native-keyring = ["dep:keyring"]
 snap-portal = ["dep:libsecret", "dep:zeroize"]
 
 [build-dependencies]
@@ -23,7 +25,7 @@ repoticker-core = { path = "../../../crates/repoticker-core" }
 reqwest = { version = "=0.13.5", default-features = false, features = ["form", "rustls"] }
 # v1 selects Secret Service (KWallet) on Linux, Credential Manager on
 # Windows and Keychain on macOS; no sample/in-memory store in production.
-keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+keyring = { version = "=4.2.0", optional = true, default-features = false, features = ["v1"] }
 tokio = { version = "1", features = ["macros", "time", "sync"] }
 # Native-only TLS WebSocket relay. Never grant a WebView WebSocket plugin.
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "rustls-tls-native-roots"] }

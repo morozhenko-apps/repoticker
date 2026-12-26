@@ -16,6 +16,10 @@ mod monitor_cache;
 mod relay_endpoint;
 mod relay_secret;
 mod relay_transport;
+#[cfg(all(feature = "snap-portal", feature = "native-keyring"))]
+compile_error!("Select exactly one credential backend");
+#[cfg(not(any(feature = "snap-portal", feature = "native-keyring")))]
+compile_error!("A credential backend is required");
 #[cfg(all(feature = "snap-portal", target_os = "linux"))]
 mod snap_portal;
 #[cfg(all(feature = "snap-portal", not(target_os = "linux")))]

@@ -164,8 +164,8 @@ jobs:
       - name: Check confined credential adapter separately (no live keyring)
         run: |
           pkg-config --atleast-version=0.20.5 libsecret-1
-          cargo check --locked -p repoticker --features snap-portal
-          cargo test --locked -p repoticker --features snap-portal snap_portal::tests
+          cargo check --locked -p repoticker --no-default-features --features snap-portal
+          cargo test --locked -p repoticker --no-default-features --features snap-portal snap_portal::tests
 
   preflight:
     name: Preflight result

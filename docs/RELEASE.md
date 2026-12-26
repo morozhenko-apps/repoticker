@@ -78,38 +78,38 @@ rewrite accepted same-version metadata. WinGet admission reads both existing
 and new schemas and checks the exact installer descriptor; no store submission
 is enabled by this source migration. TAR.GZ and RPM remain candidates only.
 
-## Classic Snap candidate boundary
+## Snap distribution boundary
 
-The development distribution target is Classic first; strict confinement remains
-unadmitted. RepoTicker delegates to the user's installed Git, including enrolled
-working trees, ordinary Git configuration, credential helpers and hooks. In a
-synthetic Ubuntu session, a strict `home` probe could open nested repository
-metadata but could not read the user's Git/SSH configuration or execute a user
-hook. A disposable Classic prototype using the native executable retained
-normal Git authority; the installed GUI performed Fetch and safe fast-forward
-pull/push and reported a rejected hook without changing the remote. This is
-compatibility evidence, not Store approval or portable package acceptance.
+RepoTicker remains in its native distribution channels. Snap Store and direct
+Snap delivery are excluded from the current product distribution scope; neither
+Classic nor strict confinement is admitted. Preserve the existing functionality
+instead of introducing a reduced-functionality Snap variant.
 
-A Classic candidate must keep the default native keyring and ordinary system
-Git environment. It uses the Linux-only `snap-autostart` feature, with
-`apps.repoticker.autostart: repoticker.desktop` in the package metadata. The
-Settings action controls only the Snap-owned marker in
-`$SNAP_USER_DATA/.config/autostart/repoticker.desktop`; snapd invokes the stable
-app command at login. Never register the revision-specific executable (a local
-refresh demonstrated that removing the previous revision breaks that entry),
-overwrite the native application's existing login registration, or silently
-change the shared native configuration/credentials. The ordinary desktop build
-continues using the native OS autostart plugin. Missing, invalid or conflicting
-Snap registration state is an error, not a fallback to host registration.
+RepoTicker delegates to the user's installed Git, including enrolled working
+trees, ordinary Git configuration, credential helpers and hooks. In a synthetic
+Ubuntu session, a strict `home` probe could open nested repository metadata but
+could not read the user's Git/SSH configuration or execute a user hook. Preserving
+native Git behavior in strict confinement would require a separately designed
+authority boundary. A disposable Classic prototype retained native Git authority:
+the installed GUI performed Fetch and safe fast-forward pull/push and reported a
+rejected hook without changing the remote. It was not a portable release candidate.
+The Ubuntu 24.04 distribution WebKitGTK production library resolves helper and
+injected-bundle paths to fixed system locations and lacks the developer-only
+`WEBKIT_EXEC_PATH` override. Classic confinement provides no private layout to
+relocate these paths; staging libraries and patching ELF RPATH/interpreters alone
+cannot establish self-contained runtime parity. A separate relocated WebKit build
+and maintenance would be required. Do not rely on host WebKit libraries or
+unreviewed environment workarounds.
 
-Before enabling this target, verify a self-contained core24 package with audited
-staged libraries, ELF interpreter and RPATH, WebKit/GTK helpers and license
-notices; do not export a bundled library search path to system Git. Accept
-actual launch, login registration, refresh/removal, Git hook and credential
-semantics and coexistence with a separately installed native instance in an
-isolated desktop. Classic review and Store upload remain separate approval and
-release gates. Do not assign a public Snap download or enable publication from
-this source preparation.
+The opt-in Linux `snap-autostart` source adapter and independent `snap-portal`
+credential adapter remain dormant in the ordinary native build. Preserve the
+native keyring, Git behavior and OS autostart registration. If Snap is ever
+reconsidered by an explicit product decision, its login registration must use
+snapd's revision-owned marker and stable app command, never the transient
+revision executable or the native registration. Runtime parity, portable package
+and license verification, signed distribution and Store approval would remain
+separate gates. No Snap package, pipeline, public download or Store submission
+is authorized by this source preparation.
 
 ## Release contract
 

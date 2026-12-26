@@ -16,6 +16,10 @@ mod monitor_cache;
 mod relay_endpoint;
 mod relay_secret;
 mod relay_transport;
+#[cfg(all(feature = "snap-portal", target_os = "linux"))]
+mod snap_portal;
+#[cfg(all(feature = "snap-portal", not(target_os = "linux")))]
+compile_error!("The Snap portal credential adapter is Linux-only");
 mod startup_diagnostics;
 mod tls_policy;
 mod tray_i18n;

@@ -5,7 +5,9 @@ use std::sync::{
 };
 use tauri::{AppHandle, Manager};
 
+#[cfg(not(feature = "snap-portal"))]
 const SERVICE: &str = "com.morozhenko.repoticker.relay";
+#[cfg(not(feature = "snap-portal"))]
 const ACCOUNT: &str = "personal-hybrid-client-v1";
 
 #[derive(Default)]
@@ -63,14 +65,24 @@ fn valid_secret(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+#[cfg(not(feature = "snap-portal"))]
 fn entry() -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, ACCOUNT)
         .map_err(|_| "System credential store unavailable.".to_owned())
 }
 
 pub(crate) fn read_secret() -> Result<Option<SensitiveSecret>, String> {
-    match entry()?.get_password() {
-        Ok(secret) => {
+    #[cfg(not(feature = "snap-portal"))]
+    let value = match entry()?.get_password() {
+        Ok(secret) => Some(secret),
+        Err(keyring::Error::NoEntry) => None,
+        Err(_) => return Err("System credential store unavailable.".into()),
+    };
+    #[cfg(feature = "snap-portal")]
+    let value = crate::snap_portal::read(crate::snap_portal::Purpose::RelaySecret)
+        .map_err(|_| "System credential store unavailable.".to_owned())?;
+    match value {
+        Some(secret) => {
             let secret = SensitiveSecret(secret);
             if valid_secret(&secret.0) {
                 Ok(Some(secret))
@@ -78,8 +90,7 @@ pub(crate) fn read_secret() -> Result<Option<SensitiveSecret>, String> {
                 Err("Stored relay credential is invalid.".into())
             }
         }
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("System credential store unavailable.".into()),
+        None => Ok(None),
     }
 }
 
@@ -116,15 +127,31 @@ fn store_secret(secret: &SensitiveSecret) -> Result<(), String> {
     if !valid_secret(secret.as_str()) {
         return Err("Relay secret must be 32-256 base64url characters.".into());
     }
-    entry()?
-        .set_password(secret.as_str())
-        .map_err(|_| "System credential store unavailable.".to_owned())
+    #[cfg(not(feature = "snap-portal"))]
+    {
+        entry()?
+            .set_password(secret.as_str())
+            .map_err(|_| "System credential store unavailable.".to_owned())
+    }
+    #[cfg(feature = "snap-portal")]
+    {
+        crate::snap_portal::store(crate::snap_portal::Purpose::RelaySecret, secret.as_str())
+            .map_err(|_| "System credential store unavailable.".to_owned())
+    }
 }
 
 fn remove_secret() -> Result<(), String> {
-    match entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("System credential store unavailable.".to_owned()),
+    #[cfg(not(feature = "snap-portal"))]
+    {
+        match entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("System credential store unavailable.".into()),
+        }
+    }
+    #[cfg(feature = "snap-portal")]
+    {
+        crate::snap_portal::erase(crate::snap_portal::Purpose::RelaySecret)
+            .map_err(|_| "System credential store unavailable.".to_owned())
     }
 }
 

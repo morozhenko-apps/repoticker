@@ -78,6 +78,39 @@ rewrite accepted same-version metadata. WinGet admission reads both existing
 and new schemas and checks the exact installer descriptor; no store submission
 is enabled by this source migration. TAR.GZ and RPM remain candidates only.
 
+## Classic Snap candidate boundary
+
+The development distribution target is Classic first; strict confinement remains
+unadmitted. RepoTicker delegates to the user's installed Git, including enrolled
+working trees, ordinary Git configuration, credential helpers and hooks. In a
+synthetic Ubuntu session, a strict `home` probe could open nested repository
+metadata but could not read the user's Git/SSH configuration or execute a user
+hook. A disposable Classic prototype using the native executable retained
+normal Git authority; the installed GUI performed Fetch and safe fast-forward
+pull/push and reported a rejected hook without changing the remote. This is
+compatibility evidence, not Store approval or portable package acceptance.
+
+A Classic candidate must keep the default native keyring and ordinary system
+Git environment. It uses the Linux-only `snap-autostart` feature, with
+`apps.repoticker.autostart: repoticker.desktop` in the package metadata. The
+Settings action controls only the Snap-owned marker in
+`$SNAP_USER_DATA/.config/autostart/repoticker.desktop`; snapd invokes the stable
+app command at login. Never register the revision-specific executable (a local
+refresh demonstrated that removing the previous revision breaks that entry),
+overwrite the native application's existing login registration, or silently
+change the shared native configuration/credentials. The ordinary desktop build
+continues using the native OS autostart plugin. Missing, invalid or conflicting
+Snap registration state is an error, not a fallback to host registration.
+
+Before enabling this target, verify a self-contained core24 package with audited
+staged libraries, ELF interpreter and RPATH, WebKit/GTK helpers and license
+notices; do not export a bundled library search path to system Git. Accept
+actual launch, login registration, refresh/removal, Git hook and credential
+semantics and coexistence with a separately installed native instance in an
+isolated desktop. Classic review and Store upload remain separate approval and
+release gates. Do not assign a public Snap download or enable publication from
+this source preparation.
+
 ## Release contract
 
 Release source and packages are immutable. The release workflow accepts a version tag on the exact approved `main` commit, verifies that Cargo and Tauri versions match and builds Linux and Windows packages.

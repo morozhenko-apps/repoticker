@@ -33,6 +33,28 @@ webhook recovery must be verified before enabling Hybrid in a release.
 
 GitHub API input/output is restricted to approved endpoints and bounded data. Permission errors, rate limits and incomplete inventories must not become an authoritative clean status or zero usage. RepoTicker does not require a developer-run login or repository hosting service.
 
+## Confined Snap credential adapter
+
+The optional Linux-only `snap-portal` build (`--no-default-features
+--features snap-portal`) excludes the default native keyring dependency and
+keeps the GitHub OAuth lease (access and refresh together) and relay credential
+in distinct fixed-purpose
+entries within the per-application encrypted libsecret file backend. It is not
+a native keyring replacement and is not enabled in the ordinary desktop build.
+The confined entrypoint must select this backend explicitly, keep HOME and
+XDG configuration within the Snap revision and XDG data within the
+revision-independent private directory, and reject libsecret test overrides.
+Never fall back to the host Secret Service, plaintext, or native credentials.
+Require explicit readback on replacement and removal; an unavailable portal
+or login keyring fails closed, preserving existing authentication and Settings
+transaction boundaries. A confined installation connects afresh.
+
+This source preparation does not enable Snap packaging or distribution. Git
+repository access, Git/SSH configuration and child-process authority, installed
+tray, autostart, cross-revision data and signed release acceptance remain
+separate gates. The ordinary Linux/Windows credential integration and Git
+operations remain unchanged.
+
 ## Post-quantum transport readiness
 
 Native HTTPS and WSS must use a consistent Rustls provider that prefers hybrid ML-KEM key exchange while preserving certificate and hostname verification and compatibility with classical-only servers. Provider configuration alone does not establish a negotiated post-quantum session. Verify actual TLS negotiation on both supported transports before making readiness claims. Local Git HTTPS/SSH transport depends on the installed Git and SSH clients. Webhook HMAC-SHA256 authentication is distinct from transport encryption.

@@ -15,7 +15,9 @@ use crate::github_oauth_wire::{
 };
 
 const MAX_OAUTH_RESPONSE_BYTES: usize = 8192;
+#[cfg(not(feature = "snap-portal"))]
 const KEYRING_SERVICE: &str = "com.morozhenko.repoticker.github";
+#[cfg(not(feature = "snap-portal"))]
 const KEYRING_USER: &str = "github-app-user-token-v1";
 
 fn device_challenge_fields() -> [(&'static str, &'static str); 1] {
@@ -97,34 +99,68 @@ pub struct NativeCredentialStore;
 impl NativeCredentialStore {
     /// Blocking access only. Call from Tauri's spawn_blocking or another
     /// dedicated worker: Secret Service may need D-Bus interaction.
+    #[cfg(not(feature = "snap-portal"))]
     fn entry() -> Result<keyring::Entry, NativeAuthError> {
         keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
             .map_err(|_| NativeAuthError::KeychainUnavailable)
     }
 
     pub fn load(&self) -> Result<Option<CredentialRecord>, NativeAuthError> {
-        let entry = Self::entry()?;
-        match entry.get_password() {
-            Ok(body) => CredentialRecord::decode(&body).map(Some),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err(NativeAuthError::KeychainUnavailable),
+        #[cfg(not(feature = "snap-portal"))]
+        {
+            let entry = Self::entry()?;
+            match entry.get_password() {
+                Ok(body) => CredentialRecord::decode(&body).map(Some),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(_) => Err(NativeAuthError::KeychainUnavailable),
+            }
+        }
+        #[cfg(feature = "snap-portal")]
+        {
+            let value = crate::snap_portal::read(crate::snap_portal::Purpose::GithubLease)
+                .map_err(|_| NativeAuthError::KeychainUnavailable)?;
+            value
+                .map(|body| {
+                    let body = zeroize::Zeroizing::new(body);
+                    CredentialRecord::decode(&body)
+                })
+                .transpose()
         }
     }
 
     pub fn replace(&self, record: &CredentialRecord) -> Result<(), NativeAuthError> {
-        let entry = Self::entry()?;
-        let value =
-            serde_json::to_string(record).map_err(|_| NativeAuthError::CorruptCredential)?;
-        entry
-            .set_password(&value)
-            .map_err(|_| NativeAuthError::KeychainUnavailable)
+        #[cfg(not(feature = "snap-portal"))]
+        {
+            let entry = Self::entry()?;
+            let value =
+                serde_json::to_string(record).map_err(|_| NativeAuthError::CorruptCredential)?;
+            entry
+                .set_password(&value)
+                .map_err(|_| NativeAuthError::KeychainUnavailable)
+        }
+        #[cfg(feature = "snap-portal")]
+        {
+            let value = zeroize::Zeroizing::new(
+                serde_json::to_string(record).map_err(|_| NativeAuthError::CorruptCredential)?,
+            );
+            crate::snap_portal::store(crate::snap_portal::Purpose::GithubLease, &value)
+                .map_err(|_| NativeAuthError::KeychainUnavailable)
+        }
     }
 
     pub fn clear(&self) -> Result<(), NativeAuthError> {
-        let entry = Self::entry()?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(NativeAuthError::KeychainUnavailable),
+        #[cfg(not(feature = "snap-portal"))]
+        {
+            let entry = Self::entry()?;
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err(NativeAuthError::KeychainUnavailable),
+            }
+        }
+        #[cfg(feature = "snap-portal")]
+        {
+            crate::snap_portal::erase(crate::snap_portal::Purpose::GithubLease)
+                .map_err(|_| NativeAuthError::KeychainUnavailable)
         }
     }
 }

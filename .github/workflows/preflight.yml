@@ -155,11 +155,17 @@ jobs:
             libgtk-layer-shell-dev \
             libwayland-dev \
             libwayland-bin \
-            wayland-protocols
+            wayland-protocols \
+            libsecret-1-dev
       - name: Check desktop shell
         run: cargo check --locked -p repoticker
       - name: Native Rust desktop unit tests
         run: cargo test --locked -p repoticker --bin repoticker
+      - name: Check confined credential adapter separately (no live keyring)
+        run: |
+          pkg-config --atleast-version=0.20.5 libsecret-1
+          cargo check --locked -p repoticker --no-default-features --features snap-portal
+          cargo test --locked -p repoticker --no-default-features --features snap-portal snap_portal::tests
 
   preflight:
     name: Preflight result

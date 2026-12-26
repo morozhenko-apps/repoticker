@@ -161,6 +161,8 @@ jobs:
         run: cargo check --locked -p repoticker
       - name: Native Rust desktop unit tests
         run: cargo test --locked -p repoticker --bin repoticker
+      - name: Check Snap login adapter with native credentials (no live session)
+        run: cargo check --locked -p repoticker --features snap-autostart
       - name: Check confined credential adapter separately (no live keyring)
         run: |
           pkg-config --atleast-version=0.20.5 libsecret-1

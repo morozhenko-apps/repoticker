@@ -915,3 +915,117 @@ test("provider budget extends automatic polling but manual refresh remains expli
   await refresh(true);
   assert.equal(collections, 3);
 });
+
+test("CI monitor delivers twelve observed notifications once across three ordinary refreshes", async () => {
+  const delivered = [];
+  let runs = [];
+  let completedReads = 0;
+  let collections = 0;
+  const errors = [];
+  const refresh = startGithubMonitoring({
+    schedule: () => {},
+    onError: error => errors.push(error),
+    invoke: async (name, args) => {
+      if (name === "github_auth_status") return { connected: true };
+      if (name === "get_monitor_selection") return {
+        github_monitor_org: "team", github_monitor_repositories: ["team/repo"],
+        ci_notification_mode: "both"
+      };
+      if (name === "relay_connection_status") return "offline";
+      if (name === "github_api_monitor_interval_seconds") return 0;
+      if (name === "github_monitor_publish") return null;
+      if (name === "github_api_get") {
+        assert.match(args.path, /\/repos\/team\/repo\/actions\/runs\?status=completed/);
+        completedReads++;
+        return { workflow_runs: runs };
+      }
+      if (name === "ci_run_notify") { delivered.push(args); return true; }
+      throw Error("Unexpected command " + name);
+    },
+    collect: async () => {
+      collections++;
+      return { repositoryCount: 1, state: {
+        scope: { organization: "team", repositories: ["team/repo"] },
+        coverage: { jobs: true, runners: true },
+        counts: { running: 0, queued: 0, busy: 0 }, errors: [],
+        checkedAtTasks: "2026-10-24T18:30:00Z",
+        checkedAtRunners: "2026-10-24T18:30:00Z"
+      } };
+    }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(completedReads, 1);
+  assert.deepEqual(delivered, []);
+  runs = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1, run_attempt: 1, conclusion: i % 2 ? "success" : "failure",
+    updated_at: "2026-10-24T18:30:00Z"
+  }));
+  await refresh(true);
+  assert.equal(delivered.length, 5);
+  await refresh(true);
+  assert.equal(delivered.length, 10);
+  await refresh(true);
+  assert.deepEqual(delivered.map(x => x.runId), runs.map(x => x.id));
+  await refresh(true);
+  assert.equal(delivered.length, 12);
+  assert.equal(completedReads, 5);
+  assert.equal(collections, 5);
+  assert.deepEqual(errors, []);
+});
+
+test("CI monitor discards queued alerts immediately when scope changes during native notification IPC", async () => {
+  const handlers = new Map();
+  const delivered = [];
+  let runs = [];
+  let account = "team";
+  let completedReads = 0;
+  let changed = false;
+  const refresh = startGithubMonitoring({
+    schedule: () => {},
+    event: { listen: (name, handler) => handlers.set(name, handler) },
+    invoke: async (name, args) => {
+      if (name === "github_auth_status") return { connected: true };
+      if (name === "get_monitor_selection") return {
+        github_monitor_org: account, github_monitor_repositories: [account + "/repo"],
+        ci_notification_mode: "both"
+      };
+      if (name === "relay_connection_status") return "offline";
+      if (name === "github_api_monitor_interval_seconds") return 0;
+      if (name === "github_monitor_publish") return null;
+      if (name === "github_api_get") {
+        completedReads++;
+        return { workflow_runs: account === "team" ? runs : [] };
+      }
+      if (name === "ci_run_notify") {
+        delivered.push(args);
+        if (!changed) {
+          changed = true;
+          account = "other";
+          handlers.get("repoticker-github-scope-changed")();
+          return false;
+        }
+        throw Error("Unexpected notification after scope change");
+      }
+      throw Error("Unexpected command " + name);
+    },
+    collect: async () => ({
+      repositoryCount: 1, state: {
+        scope: { organization: account, repositories: [account + "/repo"] },
+        coverage: { jobs: true, runners: true },
+        counts: { running: 0, queued: 0, busy: 0 }, errors: [],
+        checkedAtTasks: "2026-10-24T18:30:00Z",
+        checkedAtRunners: "2026-10-24T18:30:00Z"
+      }
+    })
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  runs = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1, run_attempt: 1, conclusion: "failure",
+    updated_at: "2026-10-24T18:30:00Z"
+  }));
+  await refresh(true);
+  await new Promise(resolve => setImmediate(resolve));
+  await refresh(true);
+  assert.deepEqual(delivered.map(x => [x.repository, x.runId]), [["team/repo", 1]]);
+  assert.equal(completedReads, 4, "only ordinary refresh and explicit scope reconciliation");
+});

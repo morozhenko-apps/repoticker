@@ -37,7 +37,10 @@ previous collection is in flight. Coalesce deferred hints in memory and
 reconcile them at the next eligible existing scheduling tick; a due runner
 read and deferred task hint share one full read. Scope changes discard stale
 pending hints. Explicit manual refresh remains independent of the adaptive
-budget, but cannot bypass a provider cooldown.
+budget, but cannot bypass a provider cooldown. The WebView measures all interval, burst
+and cooldown deadlines with a monotonic elapsed clock. Wall-clock time is
+used only to display a retry timestamp derived from the remaining duration;
+clock corrections must not extend or shorten a scheduled delay.
 
 On disconnection, invalid credentials, expired sessions, unavailable relay
 or uncertain provider state, report a bounded reason and keep the safe REST

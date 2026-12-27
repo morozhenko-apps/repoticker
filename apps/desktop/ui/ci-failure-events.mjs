@@ -88,21 +88,44 @@ export async function collectRecentCompleted({
   return results;
 }
 
+export class CiNotificationBacklogFullError extends Error {
+  constructor() { super("CI notification backlog is full; further observations are temporarily unavailable."); }
+}
+
 /** Process-local outcome tracking, silent on the first observation.
  * Each explicit failure/success for a run attempt is emitted at most once.
  * A mode or repository scope change creates a new silent baseline. Partial
  * provider errors and missing runs cannot fabricate completion events.
  */
-export function createCiFailureTracker({ maxRemembered = 500 } = {}) {
+export function createCiFailureTracker({ maxRemembered = 500,
+  maxPending = 100 * maxRemembered * 2 } = {}) {
   if (!Number.isInteger(maxRemembered) || maxRemembered < 200 ||
       maxRemembered > 1000) throw Error("Invalid notification history limit");
+  if (!Number.isInteger(maxPending) || maxPending < 1 ||
+      maxPending > 100 * maxRemembered * 2) throw Error("Invalid notification backlog limit");
   let scope = null;
   const history = new Map();
+  const pending = new Map();
+  let freshlyReadable = new Set();
+  const alertKey = alert => [alert.repository.toLowerCase(), alert.id,
+    alert.run_attempt, alert.conclusion].join("/");
 
   return {
     reset() {
       scope = null;
       history.clear();
+      pending.clear();
+      freshlyReadable.clear();
+    },
+    takePending() {
+      const batch = [];
+      for (const [key, alert] of pending) {
+        if (!freshlyReadable.has(alert.repository.toLowerCase())) continue;
+        pending.delete(key);
+        batch.push(alert);
+        if (batch.length === 5) break;
+      }
+      return batch;
     },
     observe({ account, repositories, results, mode = "off" }) {
       if (!["off", "failures", "successes", "both"].includes(mode))
@@ -137,18 +160,29 @@ export function createCiFailureTracker({ maxRemembered = 500 } = {}) {
       if (scope !== nextScope) {
         scope = nextScope;
         history.clear();
+        pending.clear();
+      }
+      freshlyReadable = new Set(results.filter(result => !result.error)
+        .map(result => result.repository.toLowerCase()));
+      const unavailable = new Set(results.filter(result => result.error)
+        .map(result => result.repository.toLowerCase()));
+      // Fail closed on repository access loss even if the remaining
+      // successful observations later exceed queue capacity.
+      for (const repo of unavailable) history.delete(repo);
+      if (unavailable.size) {
+        for (const [key, alert] of pending) {
+          if (unavailable.has(alert.repository.toLowerCase())) pending.delete(key);
+        }
       }
       const alerts = [];
+      const nextHistory = new Map();
       for (const result of results) {
         const repo = result.repository.toLowerCase();
-        if (result.error) {
-          // A missing observation cannot prove when the unseen runs ended.
-          // Silently rebaseline this repository after its next valid read.
-          history.delete(repo);
-          continue;
-        }
+        if (result.error) continue;
         const previous = history.get(repo);
-        const seen = previous || new Map();
+        // Keep the prior baseline unchanged until all newly eligible
+        // notifications from this observation can be admitted.
+        const seen = new Map(previous);
         for (const run of result.runs) {
           const key = run.id + "/" + run.run_attempt;
           // Two monotonic conclusion bits prevent stale alternating API reads
@@ -172,8 +206,13 @@ export function createCiFailureTracker({ maxRemembered = 500 } = {}) {
           seen.set(key, prior | bit);
         }
         while (seen.size > maxRemembered) seen.delete(seen.keys().next().value);
-        history.set(repo, seen);
+        nextHistory.set(repo, seen);
       }
+      const additions = alerts.filter(alert => !pending.has(alertKey(alert)));
+      if (pending.size + additions.length > maxPending)
+        throw new CiNotificationBacklogFullError();
+      for (const [repo, seen] of nextHistory) history.set(repo, seen);
+      for (const alert of additions) pending.set(alertKey(alert), alert);
       return alerts;
     }
   };

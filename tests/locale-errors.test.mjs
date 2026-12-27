@@ -67,6 +67,7 @@ const required = [
   "GitHub network unavailable. Monitoring will retry.",
   "Some GitHub data is partial or incomplete.",
   "GitHub Actions data unavailable.",
+  "CI notification backlog is full; further observations are temporarily unavailable.",
   "Runner inventory access denied; authorized Actions jobs remain visible.",
   "System autostart state unavailable.",
   "System autostart registration failed.",
@@ -123,8 +124,9 @@ test("unknown exception payloads, OS paths, repos and tokens pass through withou
   assert.match(settings, /byId\("message"\)\.textContent = t\(String\(text\)\)/);
 });
 
-test("catalog keys are grounded in native or Settings static error sites", () => {
-  const source = settings + native + github + git + githubApi + monitorErrors + autostart;
+test("catalog keys are grounded in native, Settings or monitor static error sites", () => {
+  const notificationErrors = readFileSync(new URL("../apps/desktop/ui/ci-failure-events.mjs", import.meta.url), "utf8");
+  const source = settings + native + github + git + githubApi + monitorErrors + autostart + notificationErrors;
   for (const key of required) {
     assert.ok(source.includes('"' + key + '"'),
       "Missing native/Settings source for known fixed error: " + key);

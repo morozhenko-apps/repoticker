@@ -319,3 +319,82 @@ test("Given one repository fails When another succeeds Then healthy history stay
     snapshot("team/beta", [run(9, "success")])
   ] }), []);
 });
+
+test("Given twelve eligible attempts When draining trusted observations Then all arrive once in bounded FIFO batches", () => {
+  const tracker = createCiFailureTracker();
+  const selected = { ...scope, mode: "both" };
+  const observations = [snapshot("team/alpha", [run(1, "success")]),
+    snapshot("team/beta", [run(1, "success")])];
+  tracker.observe({ ...selected, results: observations });
+  assert.deepEqual(tracker.takePending(), []);
+  const next = [snapshot("team/alpha", Array.from({ length: 6 }, (_, i) =>
+    run(i + 2, i % 2 ? "success" : "failure"))),
+    snapshot("team/beta", Array.from({ length: 6 }, (_, i) =>
+      run(i + 2, "failure", 2)))];
+  const expected = tracker.observe({ ...selected, results: next });
+  assert.equal(expected.length, 12);
+  const drained = [...tracker.takePending()];
+  assert.equal(drained.length, 5);
+  assert.deepEqual(tracker.observe({ ...selected, results: next }), []);
+  const second = tracker.takePending();
+  assert.equal(second.length, 5);
+  tracker.observe({ ...selected, results: next });
+  const third = tracker.takePending();
+  assert.equal(third.length, 2);
+  assert.deepEqual([...drained, ...second, ...third], expected);
+  tracker.observe({ ...selected, results: next });
+  assert.deepEqual(tracker.takePending(), []);
+});
+
+test("Given pending alerts When repository read is unavailable or missing Then only freshly authorized entries drain", () => {
+  const tracker = createCiFailureTracker();
+  const selected = { ...scope, mode: "both" };
+  tracker.observe({ ...selected, results: [snapshot("team/alpha", []), snapshot("team/beta", [])] });
+  tracker.observe({ ...selected, results: [snapshot("team/alpha", [run(11, "failure")]),
+    snapshot("team/beta", [run(12, "success")])] });
+  tracker.observe({ ...selected, results: [snapshot("team/beta", [run(12, "success")])] });
+  assert.deepEqual(tracker.takePending().map(x => x.id), [12]);
+  tracker.observe({ ...selected, results: [{ repository: "team/alpha", error: "unavailable" },
+    snapshot("team/beta", [run(12, "success"), run(13, "failure")])] });
+  assert.deepEqual(tracker.takePending().map(x => x.id), [13]);
+  tracker.observe({ ...selected, results: [snapshot("team/alpha", [run(11, "failure")])] });
+  assert.deepEqual(tracker.takePending(), [], "failed repository must silently rebaseline");
+});
+
+for (const transition of ["reset", "mode", "repository", "account"]) {
+  test("Given pending alerts When " + transition + " changes Then old pending data is invalidated", () => {
+    const tracker = createCiFailureTracker();
+    const selected = { ...scope, mode: "both" };
+    tracker.observe({ ...selected, results: [snapshot("team/alpha", [])] });
+    tracker.observe({ ...selected, results: [snapshot("team/alpha", [run(15, "failure")])] });
+    if (transition === "reset") tracker.reset();
+    else {
+      const replacement = transition === "mode" ? { ...selected, mode: "successes" } :
+        transition === "repository" ? { ...selected, repositories: ["team/beta"] } :
+        { ...selected, account: "other", repositories: ["other/new"] };
+      tracker.observe({ ...replacement, results: [snapshot(replacement.repositories[0], [])] });
+    }
+    assert.deepEqual(tracker.takePending(), []);
+  });
+}
+
+test("Given full backlog When new observation cannot fit Then no unadmitted run is marked seen", () => {
+  const tracker = createCiFailureTracker({ maxPending: 6 });
+  const selected = { ...scope, mode: "both" };
+  tracker.observe({ ...selected, results: [snapshot("team/alpha", [])] });
+  const six = Array.from({ length: 6 }, (_, i) => run(i + 1, "failure"));
+  tracker.observe({ ...selected, results: [snapshot("team/alpha", six)] });
+  const seven = [...six, run(7, "success")];
+  assert.throws(() => tracker.observe({
+    ...selected, results: [snapshot("team/alpha", seven)]
+  }), /notification backlog is full/);
+  assert.deepEqual(tracker.takePending().map(x => x.id), [1, 2, 3, 4, 5]);
+  assert.deepEqual(tracker.observe({
+    ...selected, results: [snapshot("team/alpha", seven)]
+  }).map(x => x.id), [7]);
+  assert.deepEqual(tracker.takePending().map(x => x.id), [6, 7]);
+  assert.deepEqual(tracker.observe({
+    ...selected, results: [snapshot("team/alpha", seven)]
+  }), []);
+  assert.deepEqual(tracker.takePending(), []);
+});

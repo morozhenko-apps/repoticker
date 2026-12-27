@@ -1,4 +1,4 @@
-import { collectRecentCompleted, createCiFailureTracker } from "./ci-failure-events.mjs";
+import { collectRecentCompleted, createCiFailureTracker, CiNotificationBacklogFullError } from "./ci-failure-events.mjs";
 import { markCiStatusesStale, projectLatestCiStatuses } from "./ci-status.mjs";
 import { collectRunnerState, UNFINISHED_RUN_STATUSES } from "./runner-collector.mjs";
 import { listAvailableInstallations } from "./github-installations.mjs";
@@ -256,6 +256,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   let hasPublishedResult = false;
   let selectionRevision = 0;
   const ciTracker = createCiFailureTracker();
+  let backlogWarning = false;
   // Native presentation writes must complete in the order issued.
   // Check the revision when each queued write executes: a delayed
   // old-account publication must not supersede a newer auth transition.
@@ -291,6 +292,7 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   }
   function invalidatePresentation(message) {
     ciTracker.reset();
+    backlogWarning = false;
     showCiStatuses(null);
     lastPresented = null;
     selectionRevision++;
@@ -533,12 +535,19 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
         showCiStatuses(projectLatestCiStatuses(next.scope.organization, observations, lastCiStatuses));
         if (!trustedCiRead || completedFailure) ciTracker.reset();
         if (notificationsEnabled && trustedCiRead && !completedFailure) {
-          const alerts = ciTracker.observe({
-            account: next.scope.organization,
-            repositories: next.scope.repositories,
-            results: observations, mode: alertMode
-          });
-          for (const alert of alerts.slice(0, 5)) {
+          try {
+            ciTracker.observe({
+              account: next.scope.organization,
+              repositories: next.scope.repositories,
+              results: observations, mode: alertMode
+            });
+            backlogWarning = false;
+          } catch (error) {
+            if (!(error instanceof CiNotificationBacklogFullError)) throw error;
+            if (!backlogWarning) onError(error.message);
+            backlogWarning = true;
+          }
+          for (const alert of ciTracker.takePending()) {
             if (revision !== selectionRevision) break;
             await invoke("ci_run_notify", {
               repository: alert.repository, runId: alert.id,

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Read-only provider acceptance on an isolated GitHub-hosted Fedora container.
 set -Eeuo pipefail
-FEDORA='quay.io/fedora/fedora@sha256:a902c83c2c6880bc8db135c12e27e16e201ece0a80e56dcf62f8803ae8540552'
 refuse() { printf 'COPR acceptance refused: %s\n' "$1" >&2; exit 1; }
 valid_version() { [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#1} -le 32 ]]; }
 valid_sha() { [[ "$1" =~ ^[0-9a-f]{64}$ ]]; }
@@ -75,7 +74,10 @@ valid_version "$1" && valid_sha "$2" && valid_key "$3" || refuse 'bad identity'
 [[ ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[0-9]+$ ]] || refuse 'missing run identity'
 owner="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; name="copr-acceptance-$owner"
 script=$(realpath "$0")
-if ! timeout --signal=TERM --kill-after=30s 20m docker run --rm --platform linux/amd64 --name "$name" \
+fedora_helper="$(dirname "$script")/fedora_release_image.sh"
+FEDORA=$(bash "$fedora_helper" prepare copr)
+trap 'bash "$fedora_helper" cleanup copr' EXIT
+if ! timeout --signal=TERM --kill-after=30s 20m docker run --rm --platform linux/amd64 --pull=never --name "$name" \
     --security-opt=no-new-privileges --label "org.copr-acceptance.owner=$owner" \
     --mount "type=bind,source=$script,target=/acceptance.sh,readonly" \
     --entrypoint /bin/bash "$FEDORA" /acceptance.sh --inside "$@"; then
@@ -85,3 +87,5 @@ if ! timeout --signal=TERM --kill-after=30s 20m docker run --rm --platform linux
   fi
   refuse 'native transaction failed'
 fi
+bash "$fedora_helper" cleanup copr
+trap - EXIT

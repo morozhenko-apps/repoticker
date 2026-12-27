@@ -603,7 +603,7 @@ function githubMessage(text, error = false) {
 
 function githubButtons() {
   const unknown = githubChecking || githubCheckFailed;
-  byId("github-connect").hidden = unknown || githubConnected || githubPending;
+  byId("github-connect").hidden = unknown || githubConnected || githubPending || disconnectPending;
   byId("github-disconnect").hidden = unknown || !githubConnected;
   byId("github-device-flow").hidden = !githubPending;
   if (!githubPending) byId("github-copy-code").textContent = t("Copy code");
@@ -696,7 +696,7 @@ async function refreshGithub(knownAuth = null) {
 byId("github-connect").addEventListener("click", async () => {
   // Defend at the controller boundary, not just through a disabled DOM.
   if (githubPending || githubStarting || githubConnected || githubChecking ||
-      githubCheckFailed || settingsLoading || settingsInitFailed || saving) return;
+      githubCheckFailed || disconnectPending || settingsLoading || settingsInitFailed || saving) return;
   byId("github-connect").disabled = true;
   githubStarting = true;
   const beginRevision = ++githubBeginRevision;
@@ -862,6 +862,14 @@ function validRelayDraft() {
   if (!draft) return false;
   // An unused relay URL must never block independent CI or polling settings.
   if (draft.connectionMode !== "hybrid") return true;
+  // Disconnecting GitHub cannot require a connected GitHub session.
+  // This exception is only for the already saved, unchanged relay setup;
+  // never use it to authorize a new or edited Hybrid configuration.
+  const field = byId("relay-secret-mask");
+  if (disconnectPending && original?.connectionMode === "hybrid" &&
+      draft.relayUrl === original.relayUrl && draft.relayUrl !== "" &&
+      validRelayUrl(draft.relayUrl) && !relaySecretTouched &&
+      !(field.type === "password" && field.value.length > 0)) return true;
   return relayDraftProblem() === "";
 }
 function syncConnectionAvailability() {

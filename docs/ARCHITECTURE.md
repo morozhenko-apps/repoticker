@@ -6,6 +6,13 @@ RepoTicker uses Tauri 2 with a Rust native desktop layer, a WebView interface an
 
 The core inspects explicitly enrolled repository roots through installed Git. Git operations are bounded and evaluate current branch, upstream, working-tree and remote-ref state before mutation. Fetch and safe synchronization are separate actions. Safe Pull uses fast-forward-only behavior, and pushing must not bypass the remote state or Git hooks.
 
+A timed-out inherited Git output pipe triggers the existing bounded
+owned-group termination and drain check. Confirmation of a signal request
+and pipe closure does not certify that every descendant has already been
+reaped; the operation remains an error with an unknown outcome. On Linux,
+the regression checks termination of the original helper within the existing
+cleanup deadline, not an instantaneous process-state sample.
+
 ## Native desktop
 
 Rust owns native windows, system tray, Git processes, OS notifications, settings persistence, platform autostart and secure credential access. The interface presents snapshots and user commands without direct access to credential material or arbitrary filesystem/network privileges.

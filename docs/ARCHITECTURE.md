@@ -217,7 +217,10 @@ titlebar with only a Close control, native authenticated window drag, and
 Cancel-equivalent semantics for closing. Retain keyboard accessibility,
 screen-reader labels and drafts-on-close cleanup. Size the Settings window
 to show the whole normal form on common desktop work areas while clamping
-to the monitor height on smaller screens; scrolling remains the fallback.
+its logical height to the scaled available work area on smaller screens.
+No fixed height minimum may exceed that area. Keep the existing fixed width,
+titlebar and footer; scroll the form independently and keep the window within
+the vertical work area where platform positioning is available.
 Do not make the window impossible to reposition or close on Wayland.
 
 ## Settings information architecture and acceptance criteria

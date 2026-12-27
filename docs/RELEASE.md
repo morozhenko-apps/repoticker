@@ -80,10 +80,11 @@ is enabled by this source migration. TAR.GZ and RPM remain candidates only.
 
 ## Snap distribution boundary
 
-RepoTicker remains in its native distribution channels. Snap Store and direct
-Snap delivery are excluded from the current product distribution scope; neither
-Classic nor strict confinement is admitted. Preserve the existing functionality
-instead of introducing a reduced-functionality Snap variant.
+RepoTicker remains in its native distribution channels. Snap Store, direct Snap,
+Flathub and direct Flatpak delivery are excluded from the current product
+distribution scope; neither Classic nor strict Snap confinement is admitted.
+Preserve the complete native Git workflow instead of introducing a
+reduced-functionality confined variant.
 
 RepoTicker delegates to the user's installed Git, including enrolled working
 trees, ordinary Git configuration, credential helpers and hooks. In a synthetic
@@ -108,8 +109,8 @@ reconsidered by an explicit product decision, its login registration must use
 snapd's revision-owned marker and stable app command, never the transient
 revision executable or the native registration. Runtime parity, portable package
 and license verification, signed distribution and Store approval would remain
-separate gates. No Snap package, pipeline, public download or Store submission
-is authorized by this source preparation.
+separate gates. No Snap or Flatpak package, pipeline, public download or Store
+submission is authorized by this source preparation.
 
 ## Release contract
 

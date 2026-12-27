@@ -1211,6 +1211,85 @@ fn show_compact_card(app: &AppHandle) {
     }
 }
 
+// Work-area dimensions are physical pixels; Settings uses logical units.
+fn settings_work_area_height(physical_height: u32, scale: f64) -> Option<f64> {
+    if physical_height == 0 || !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let logical_height = (f64::from(physical_height) / scale).floor().min(800.0);
+    (logical_height >= 1.0).then_some(logical_height)
+}
+
+fn settings_work_area_top(
+    current_top: i32,
+    work_top: i32,
+    work_height: u32,
+    logical_height: f64,
+    scale: f64,
+) -> i32 {
+    let top = i64::from(work_top);
+    let available = i64::from(work_height);
+    let height = (logical_height * scale).round() as i64;
+    let last_top = top + (available - height).max(0);
+    i64::from(current_top)
+        .clamp(top, last_top)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+#[cfg(test)]
+mod settings_work_area_tests {
+    use super::{settings_work_area_height, settings_work_area_top};
+
+    #[test]
+    fn height_respects_logical_work_area_at_standard_and_high_dpi() {
+        for (physical, scale, expected) in [
+            (1080, 1.0, 800.0),
+            (800, 1.0, 800.0),
+            (728, 1.0, 728.0),
+            (599, 1.0, 599.0),
+            (450, 1.0, 450.0),
+            (1080, 2.0, 540.0),
+            (768, 2.0, 384.0),
+            (901, 1.5, 600.0),
+            (601, 1.25, 480.0),
+        ] {
+            let actual = settings_work_area_height(physical, scale).unwrap();
+            assert_eq!(actual, expected);
+            assert!(actual * scale <= f64::from(physical));
+        }
+    }
+
+    #[test]
+    fn invalid_work_area_does_not_replace_existing_window_geometry() {
+        for (physical, scale) in [
+            (0, 1.0),
+            (600, 0.0),
+            (600, -1.0),
+            (600, f64::NAN),
+            (600, f64::INFINITY),
+            (1, 2.0),
+        ] {
+            assert_eq!(settings_work_area_height(physical, scale), None);
+        }
+    }
+
+    #[test]
+    fn vertical_position_is_kept_or_clamped_to_current_monitor() {
+        for (current, top, physical, logical, scale, expected) in [
+            (100, 20, 1000, 800.0, 1.0, 100),
+            (-50, 20, 1000, 800.0, 1.0, 20),
+            (700, 20, 1000, 800.0, 1.0, 220),
+            (200, 30, 768, 384.0, 2.0, 30),
+            (-400, -900, 600, 600.0, 1.0, -900),
+        ] {
+            assert_eq!(
+                settings_work_area_top(current, top, physical, logical, scale),
+                expected
+            );
+        }
+    }
+}
+
 fn show_settings(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("settings") {
         // Reopening an OS-hidden window must never resurrect an abandoned
@@ -1228,9 +1307,29 @@ fn show_settings(app: &AppHandle) {
             .flatten()
             .or_else(|| window.primary_monitor().ok().flatten());
         if let Some(monitor) = monitor {
-            let available = f64::from(monitor.size().height) / monitor.scale_factor() - 90.0;
-            let height = available.clamp(600.0, 800.0);
-            let _ = window.set_size(tauri::LogicalSize::new(660.0, height));
+            let area = monitor.work_area();
+            let scale = monitor.scale_factor();
+            if let Some(height) = settings_work_area_height(area.size.height, scale) {
+                if window
+                    .set_size(tauri::LogicalSize::new(660.0, height))
+                    .is_ok()
+                {
+                    if let Ok(position) = window.outer_position() {
+                        let top = settings_work_area_top(
+                            position.y,
+                            area.position.y,
+                            area.size.height,
+                            height,
+                            scale,
+                        );
+                        if top != position.y {
+                            // Wayland may leave placement to the compositor.
+                            let _ =
+                                window.set_position(tauri::PhysicalPosition::new(position.x, top));
+                        }
+                    }
+                }
+            }
         }
         let _ = window.show();
         let _ = window.set_focus();

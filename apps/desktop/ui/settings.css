@@ -281,3 +281,11 @@ body { display: flex; flex-direction: column; }
 .relay-connection-detail { flex-basis: 100%; padding-inline-start: 13px;
   font-size: 12px; line-height: 1.4; color: CanvasText; }
 .relay-connection-detail[hidden] { display: none !important; }
+
+/* Below titlebar + footer + one control + form padding, pinning both
+   chrome rows leaves no usable form viewport. Scroll the whole window. */
+@media (max-height: 146px) {
+  html { overflow-y: auto; overflow-x: hidden; }
+  body { height: auto; min-height: 100%; overflow: visible; }
+  .settings-shell { flex: 0 0 auto; overflow-y: visible; }
+}

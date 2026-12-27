@@ -93,7 +93,8 @@
     "linux": {
       "deb": {
         "depends": [
-          "libgtk-layer-shell0"
+          "libgtk-layer-shell0",
+          "git"
         ],
         "files": {
           "/usr/share/metainfo/com.morozhenko.repoticker.metainfo.xml": "metainfo/com.morozhenko.repoticker.metainfo.xml"

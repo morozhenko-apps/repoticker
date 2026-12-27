@@ -1066,10 +1066,9 @@ fn safe_pull_with_checkpoints(
 
             // Git resolves only this already-validated commit, not whatever
             // @{upstream} may point to after our final inspection.
-            required(
-                repo,
-                &["merge", "--ff-only", "--quiet", &expected_upstream_tip],
-            )?;
+            let mut args = vec!["merge", "--ff-only"];
+            args.extend(["--no-overwrite-ignore", "--quiet", &expected_upstream_tip]);
+            required(repo, &args)?;
             Ok(OperationOutcome::Updated(commits))
         }
         SyncDecision::UpToDate => Ok(OperationOutcome::AlreadyCurrent),

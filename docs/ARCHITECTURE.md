@@ -4,7 +4,7 @@ RepoTicker uses Tauri 2 with a Rust native desktop layer, a WebView interface an
 
 ## Local Git domain
 
-The core inspects explicitly enrolled repository roots through installed Git. Git operations are bounded and evaluate current branch, upstream, working-tree and remote-ref state before mutation. Fetch and safe synchronization are separate actions. Safe Pull uses fast-forward-only behavior, and pushing must not bypass the remote state or Git hooks.
+The core inspects explicitly enrolled repository roots through installed Git. Git operations are bounded and evaluate current branch, upstream, working-tree and remote-ref state before mutation. Fetch and safe synchronization are separate actions. Safe Pull uses fast-forward-only behavior and explicitly prohibits overwriting ignored paths in the final Git merge. Unrelated ignored files do not make a checkout ineligible. A collision stops the operation without advancing the checked-out branch or changing working-tree contents or staged entries. Git's native bookkeeping (including ORIG_HEAD) may still change; do not rewrite it on failure. Pushing must not bypass the remote state or Git hooks.
 
 A timed-out inherited Git output pipe triggers the existing bounded
 owned-group termination and drain check. Confirmation of a signal request

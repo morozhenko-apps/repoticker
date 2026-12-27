@@ -86,7 +86,10 @@ class NativeDebAcceptanceContract(unittest.TestCase):
                          "target=/prior.deb,readonly", "target=/acceptance.sh,readonly",
                          "apt-get update", "dpkg --verify", "ldd -r", "cmp --",
                          "apt-get -y purge", "install --reinstall", "dpkg --audit",
-                         "No previous-version upgrade claim"):
+                         "No previous-version upgrade claim",
+                         "Git already installed before candidate transaction",
+                         "Git dependency not installed", "Git fixture discovery failed",
+                         "git --version", "rev-parse --show-toplevel"):
             self.assertIn(required, source)
         for forbidden in ("--privileged", "--network=host", "/var/run/docker.sock",
                           "--allow-unauthenticated", "--force-depends", "trusted=yes"):

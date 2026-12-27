@@ -61,6 +61,11 @@ inside() {
     [[ ! -e "$metadata" && ! -L "$metadata" ]] || refuse 'preexisting metadata file'
     files+=("$metadata")
   fi
+  # RepoTicker must obtain Git from the candidate's declared dependencies,
+  # not from a developer-installed executable on the container base image.
+  if [[ "$package" == repoticker ]] && command -v git >/dev/null 2>&1; then
+    refuse 'Git already installed before candidate transaction'
+  fi
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
   install_file() { apt-get -y --no-install-recommends install "$1"; }
@@ -74,6 +79,14 @@ inside() {
       cmp -- "$scratch/expected$f" "$f" || refuse 'installed bytes differ from candidate'
     done
     [[ -x "/usr/bin/$binary" ]] || refuse 'binary is not executable'
+    if [[ "$package" == repoticker ]]; then
+      [[ $(dpkg-query -W -f='${db:Status-Abbrev}' git) == "ii " ]] || refuse 'Git dependency not installed'
+      git --version >/dev/null || refuse 'Git runtime unavailable'
+      mkdir -p "$scratch/git-fixture"
+      git -C "$scratch/git-fixture" init --quiet || refuse 'Git fixture initialization failed'
+      [[ $(git -C "$scratch/git-fixture" rev-parse --show-toplevel) == "$scratch/git-fixture" ]] ||
+        refuse 'Git fixture discovery failed'
+    fi
     local output
     for f in "/usr/bin/$binary" "$plugin"; do
       output=$(ldd -r "$f" 2>&1) || { printf '%s\n' "$output" >&2; refuse 'loader check failed'; }

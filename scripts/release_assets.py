@@ -98,8 +98,12 @@ def collect(source, target, platform, version):
                 if value != expected:
                     raise ValueError(f"Invalid Debian {key}: {value}")
             deps = subprocess.check_output(["dpkg-deb", "-f", str(file), "Depends"], text=True)
-            if "libgtk-layer-shell0" not in deps:
-                raise ValueError("Linux runtime dependency missing from .deb")
+            # A package mentioned only within an alternative or as a
+            # substring (e.g. git-man) does not require the Git executable.
+            for dependency in ("libgtk-layer-shell0", "git"):
+                pattern = rf"{re.escape(dependency)}(?:\s*\([^()]+\))?"
+                if not any(re.fullmatch(pattern, item.strip()) for item in deps.split(",")):
+                    raise ValueError(f"Mandatory Linux runtime dependency missing from .deb: {dependency}")
             # Package metadata alone does not prove the desktop launcher
             # or executable is canonical. Inspect only an untrusted archive
             # in a fresh temporary directory; never execute its contents.

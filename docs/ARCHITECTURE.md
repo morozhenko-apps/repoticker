@@ -98,6 +98,23 @@ required event subscriptions leave the popup unavailable until a new
 WebView initializes; do not convert monitoring failure to disconnected or
 zero usage.
 
+Completed CI notifications retain eligible, observed run-attempt-conclusion
+identities in a process-local FIFO until an ordinary trusted CI observation
+can deliver the next batch of at most five. No additional polling, storage,
+or provider permission is needed. A scope, mode, account or authorization
+reset clears pending observations; a failed individual repository read
+discards only its pending entries and requires a silent new baseline.
+Native delivery still checks the current approved scope. An attempted
+delivery is not automatically retried after rejection or error.
+
+Bound the backlog by the existing maximum remembered run/attempt
+identities and two eligible conclusions per identity. If the bound would
+be exceeded, preserve already admitted pending entries, refuse admitting
+the new observation, and surface the overflow once until admission
+recovers. Unadmitted runs are not marked seen. The recent provider window
+and process-local lifetime do not guarantee delivery of arbitrarily many
+events during sustained overload, disconnect or exit.
+
 ## Relay authorization scope
 
 The operator's `ALLOWED_REPOSITORIES` secret accepts exact GitHub

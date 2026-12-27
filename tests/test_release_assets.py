@@ -12,12 +12,13 @@ import release_version as rv
 
 
 class NativeMetadataBundleTests(unittest.TestCase):
-    def fixture(self, root, *, deb_meta=None, image_meta=None, version=None):
+    def fixture(self, root, *, deb_meta=None, image_meta=None, version=None,
+                depends="libgtk-layer-shell0, git", extra_control=""):
         version = version or rv.versions()
         source = root / "source"; source.mkdir()
         package = root / "package"; (package / "DEBIAN").mkdir(parents=True)
         (package / "DEBIAN/control").write_text(
-            f"Package: repoticker\nVersion: {version}\nArchitecture: amd64\nMaintainer: Test <test@example.invalid>\nDescription: Synthetic fixture\nDepends: libgtk-layer-shell0\n")
+            f"Package: repoticker\nVersion: {version}\nArchitecture: amd64\nMaintainer: Test <test@example.invalid>\nDescription: Synthetic fixture\nDepends: {depends}\n{extra_control}")
         files = {"usr/bin/repoticker": b"fixture", "usr/share/applications/repoticker.desktop":
                  b"[Desktop Entry]\nName=RepoTicker\nExec=repoticker\nIcon=repoticker\n"}
         if deb_meta is not None:
@@ -61,6 +62,34 @@ class NativeMetadataBundleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     a.collect(source, root / "out", "linux", rv.versions())
                 self.assertFalse((root / "out/part.json").exists())
+
+    def test_given_git_not_mandatory_when_collecting_then_refuse(self):
+        metadata = a.METADATA_SOURCE.read_bytes()
+        for depends, extra in (
+            ("libgtk-layer-shell0", ""),
+            ("libgtk-layer-shell0, git-man, git-lfs", ""),
+            ("libgtk-layer-shell0, git | git-lite", ""),
+            ("libgtk-layer-shell0, git-lite | git", ""),
+            ("libgtk-layer-shell0", "Recommends: git\n"),
+            ("libgtk-layer-shell0", "Provides: git\n"),
+            ("git", ""),
+        ):
+            with self.subTest(depends=depends, extra=extra), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = self.fixture(root, deb_meta=metadata, image_meta=metadata,
+                                      depends=depends, extra_control=extra)
+                with self.assertRaisesRegex(ValueError, "Mandatory Linux runtime dependency missing"):
+                    a.collect(source, root / "out", "linux", rv.versions())
+                self.assertFalse((root / "out/part.json").exists())
+
+    def test_given_versioned_mandatory_git_when_collecting_then_admit(self):
+        metadata = a.METADATA_SOURCE.read_bytes()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self.fixture(root, deb_meta=metadata, image_meta=metadata,
+                                  depends="libgtk-layer-shell0 (>= 0.6), git (>= 2.19)")
+            a.collect(source, root / "out", "linux", rv.versions())
+            self.assertTrue((root / "out/part.json").is_file())
 
     def test_given_release_version_drift_when_collecting_then_refuse_before_bundle(self):
         with tempfile.TemporaryDirectory() as temp:

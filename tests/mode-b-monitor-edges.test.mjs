@@ -23,7 +23,7 @@ function available(getRepos = ["team/app"], name = "team") {
   const get = async path => {
     seen.push(path);
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(name)] };
+      return { total_count: 1, installations: [installation(name)] };
     if (path.startsWith("/user/installations/17/repositories?"))
       return { repositories: getRepos.map(full_name => ({ full_name })) };
     throw Error("Unexpected synthetic REST route: " + path);
@@ -75,9 +75,9 @@ test("Mode B installations: exactly full page plus final partial page is complet
   const seen = [];
   const result = await listAvailableInstallations(async path => {
     seen.push(path);
-    if (path.endsWith("page=1")) return { installations:
+    if (path.endsWith("page=1")) return { total_count: 101, installations:
       Array.from({ length: 100 }, (_, index) => installation("o" + index, index + 1)) };
-    return { installations: [installation("last", 101)] };
+    return { total_count: 101, installations: [installation("last", 101)] };
   });
   assert.equal(seen.length, 2);
   assert.equal(result.complete, true);
@@ -106,7 +106,7 @@ for (const [index, invalid] of invalidRepositoryRows.entries()) {
         let downstreamCalls = 0;
         const get = async path => {
           if (path.startsWith("/user/installations?")) return {
-            installations: [installation("team", 17)]
+            total_count: 1, installations: [installation("team", 17)]
           };
           if (path.startsWith("/user/installations/17/repositories?"))
             return { repositories: hasValid ? [{ full_name: "team/a" }, invalid] : [invalid] };
@@ -170,7 +170,7 @@ test("Mode B account collection: incomplete installation pages never authorize a
   const get = async path => {
     calls++;
     assert.ok(path.startsWith("/user/installations?"));
-    return { installations: Array.from({ length: 100 }, (_, index) =>
+    return { total_count: 1000, installations: Array.from({ length: 100 }, (_, index) =>
       installation("account" + index, index + 1)) };
   };
   const result = await collectForAccount({

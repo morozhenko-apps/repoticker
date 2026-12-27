@@ -10,11 +10,10 @@ const settle = async () => {
 
 function harness({ initialPhase = "polling", nativePhaseRead = null,
   resultFactory = null, nativeCooldownSeconds = 0, nativeIntervalSeconds = 0,
-  nativePublish = null } = {}) {
+  nativePublish = null, defaultClock = false, clock = { ms: 1_000_000 } } = {}) {
   const events = new Map();
   const calls = [];
   const collections = [];
-  const clock = { ms: 1_000_000 };
   let scheduled = null;
   let phase = initialPhase;
   let authorized = true;
@@ -54,7 +53,7 @@ function harness({ initialPhase = "polling", nativePhaseRead = null,
       assert.equal(scheduled, null, "Only one periodic timer may exist");
       scheduled = callback;
     },
-    now: () => clock.ms,
+    ...(defaultClock ? {} : { now: () => clock.ms }),
     collect: async ({ kind }) => {
       collections.push({ kind, at: clock.ms });
       return resultFactory ? resultFactory(kind) : {
@@ -475,4 +474,87 @@ test("Given a relay hint during a provider cooldown When the exact cooldown expi
   assert.deepEqual(app.kinds(), ["all", "all"]);
   await app.tick(120_000);
   assert.deepEqual(app.kinds(), ["all", "all", "runners"]);
+});
+
+test("Given default monitoring clocks When wall time jumps Then Simple timer follows elapsed deadlines", async t => {
+  const clock = { ms: 0 };
+  let wall = Date.parse("2026-12-01T12:00:00Z");
+  t.mock.method(performance, "now", () => clock.ms);
+  t.mock.method(Date, "now", () => wall);
+  const app = harness({ clock, defaultClock: true });
+  await app.ready();
+  wall += 86_400_000;
+  await app.tick(0);
+  assert.deepEqual(app.kinds(), ["all"]);
+  wall -= 172_800_000;
+  await app.tick(119_999);
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "all"]);
+});
+
+test("Given default Hybrid clock When wall time changes Then burst, runner and full deadlines remain elapsed", async t => {
+  const clock = { ms: 0 };
+  let wall = Date.parse("2026-12-01T12:00:00Z");
+  t.mock.method(performance, "now", () => clock.ms);
+  t.mock.method(Date, "now", () => wall);
+  const app = harness({ initialPhase: "online", clock, defaultClock: true });
+  await app.ready();
+  await app.hint("tasks");
+  clock.ms += 10_000;
+  wall += 86_400_000;
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all", "tasks"]);
+  wall -= 172_800_000;
+  await app.tick(5_000);
+  assert.deepEqual(app.kinds(), ["all", "tasks", "tasks"]);
+  await app.tick(104_999);
+  assert.deepEqual(app.kinds(), ["all", "tasks", "tasks"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "tasks", "tasks", "runners"]);
+  await app.tick(780_000);
+  assert.equal(app.kinds().at(-1), "all");
+  assert.equal(app.collections.at(-1).at, HYBRID_FULL_RECONCILE_MS);
+});
+
+test("Given provider cooldown and independent clocks When wall time shifts Then retry display updates but no early read or stalled expiry", async t => {
+  const clock = { ms: 0 };
+  let wall = Date.parse("2026-12-01T12:00:00Z");
+  t.mock.method(performance, "now", () => clock.ms);
+  t.mock.method(Date, "now", () => wall);
+  let count = 0;
+  const app = harness({ clock, defaultClock: true, nativeCooldownSeconds: 180,
+    resultFactory: () => (++count === 1
+      ? { state: null, repositoryCount: 1, failure: "rate_limited", reason: "Rate limited" }
+      : { state: { scope: { organization: "team", repositories: ["team/repo"] }, coverage: { jobs: true, runners: true }, counts: { running: 1 }, errors: [] }, repositoryCount: 1, failure: null, reason: null })
+  });
+  const latestMessage = () => app.calls.filter(c => c.command === "github_monitor_publish").at(-1).args.message;
+  await app.ready();
+  assert.ok(latestMessage().endsWith(new Date(wall + 180_000).toISOString()));
+  wall += 86_400_000;
+  await app.refresh(true);
+  assert.equal(count, 1);
+  assert.ok(latestMessage().endsWith(new Date(wall + 180_000).toISOString()));
+  wall -= 172_800_000;
+  await app.tick(179_999);
+  assert.equal(count, 1);
+  await app.tick(1);
+  assert.equal(count, 2);
+});
+
+test("Given provider budget When wall time jumps Then deferred hint waits for elapsed budget", async t => {
+  const clock = { ms: 0 };
+  let wall = Date.parse("2026-12-01T12:00:00Z");
+  t.mock.method(performance, "now", () => clock.ms);
+  t.mock.method(Date, "now", () => wall);
+  const app = harness({ initialPhase: "online", clock, defaultClock: true, nativeIntervalSeconds: 180 });
+  await app.ready();
+  wall += 86_400_000;
+  await app.hint("tasks");
+  assert.deepEqual(app.kinds(), ["all"]);
+  wall -= 172_800_000;
+  await app.tick(179_999);
+  assert.deepEqual(app.kinds(), ["all"]);
+  await app.tick(1);
+  assert.deepEqual(app.kinds(), ["all", "all"]);
 });

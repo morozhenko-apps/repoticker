@@ -15,7 +15,7 @@ function api(names = ["team/a"], full = false) {
   const get = async path => {
     calls.push(path);
     if (path.startsWith("/user/installations?"))
-      return { installations: [acc("team")] };
+      return { total_count: 1, installations: [acc("team")] };
     if (path.includes("/repositories?")) {
       if (full) return { repositories: fullPage(Number(
         new URLSearchParams(path.split("?")[1]).get("page"))) };
@@ -37,7 +37,7 @@ async function collect(get, extra = {}) {
 test("batch 04: installations accept 100 plus a final partial page", async () => {
   let n = 0;
   const output = await listAvailableInstallations(async () => ({
-    installations: ++n === 1
+    total_count: 101, installations: ++n === 1
       ? Array.from({ length: 100 }, (_, i) => acc("user" + i, i + 1))
       : [acc("last", 101)]
   }));

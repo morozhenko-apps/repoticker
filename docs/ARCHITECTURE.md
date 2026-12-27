@@ -75,6 +75,12 @@ empty or exhaustive scope, even when other rows match an explicit selection.
 Continue filtering unsupported string identities and never request an
 unverified repository.
 
+An installation inventory is complete only after a short terminal page and
+a consistent provider `total_count` matching the number of unique validated
+installations. Missing, invalid or changing totals leave coverage incomplete;
+identical overlaps never count twice. The bounded page ceiling and conflicting
+identity rejection remain unchanged.
+
 Settings installation and repository pagination belongs to its current
 authorization/owner generation. Once that generation is invalidated,
 discard the in-flight response and stop before requesting another page.

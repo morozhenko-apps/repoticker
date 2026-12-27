@@ -226,9 +226,9 @@ struct RepoSummary {
     name: String,
     branch: String,
     upstream: Option<String>,
-    ahead: u64,
-    behind: u64,
-    dirty: bool,
+    ahead: Option<u64>,
+    behind: Option<u64>,
+    dirty: Option<bool>,
     sync_state: String,
     remote_unavailable: bool,
     fetch_required: bool,
@@ -356,9 +356,9 @@ fn present(repo: RepoSnapshot) -> RepoSummary {
         name: repo.name,
         branch: repo.branch.unwrap_or_else(|| "(detached)".into()),
         upstream: repo.upstream,
-        ahead: repo.ahead,
-        behind: repo.behind,
-        dirty: repo.dirty,
+        ahead: Some(repo.ahead),
+        behind: Some(repo.behind),
+        dirty: Some(repo.dirty),
         sync_state: decision_label(repo.decision),
         remote_unavailable: false,
         fetch_required: false,
@@ -379,6 +379,46 @@ fn present_with_fetch_state(
     Ok(summary)
 }
 
+fn present_unknown_repository(
+    state: &RemoteFetchState,
+    path: &std::path::Path,
+) -> Result<RepoSummary, String> {
+    Ok(RepoSummary {
+        path: path.to_string_lossy().into_owned(),
+        name: path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string()),
+        branch: "—".into(),
+        upstream: None,
+        ahead: None,
+        behind: None,
+        dirty: None,
+        sync_state: "unknown".into(),
+        remote_unavailable: state.known(path)? == Some(true),
+        fetch_required: true,
+        github_repo: None,
+    })
+}
+
+fn summarize_inspections(
+    state: &RemoteFetchState,
+    inspected: Vec<(PathBuf, Result<RepoSnapshot, GitError>)>,
+    errors: &mut Vec<String>,
+) -> Result<Vec<RepoSummary>, String> {
+    let mut summaries = Vec::with_capacity(inspected.len());
+    for (path, result) in inspected {
+        match result {
+            Ok(status) => summaries.push(present_with_fetch_state(state, &path, status)?),
+            Err(err) => {
+                errors.push(format!("{}: {err}", path.display()));
+                summaries.push(present_unknown_repository(state, &path)?);
+            }
+        }
+    }
+    Ok(summaries)
+}
+
 fn inspect_completed_repository(
     state: &RemoteFetchState,
     path: &std::path::Path,
@@ -397,22 +437,14 @@ fn scan(app: &AppHandle) -> Result<Snapshot, String> {
         let _discover = startup_diagnostics::Span::new("git.discover");
         git::discover_all_with_ignored(&roots_as_paths(&config), &config.ignored_child_names)
     };
-    let mut summaries = Vec::new();
-    {
+    let mut summaries = {
         let _inspect = startup_diagnostics::Span::new("git.inspect_all");
-        for (path, result) in git::inspect_all(repositories) {
-            match result {
-                Ok(status) => {
-                    summaries.push(present_with_fetch_state(
-                        &app.state::<RemoteFetchState>(),
-                        &path,
-                        status,
-                    )?);
-                }
-                Err(err) => errors.push(format!("{}: {err}", path.display())),
-            }
-        }
-    }
+        summarize_inspections(
+            &app.state::<RemoteFetchState>(),
+            git::inspect_all(repositories),
+            &mut errors,
+        )?
+    };
     summaries.sort_by(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
     let (connected, runner_state, monitor_message) =
         app.state::<monitor_cache::MonitorCache>().read();
@@ -1823,6 +1855,101 @@ fn close_settings(app: AppHandle) -> Result<(), String> {
 
 /// A missing `repositories` argument preserves the selection for legacy
 /// same-account callers; an explicit empty list means "monitor all".
+
+#[cfg(test)]
+mod inspection_summary_tests {
+    use super::*;
+    use std::{
+        fs,
+        path::Path,
+        process::Command,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn git_init(path: &Path) {
+        fs::create_dir(path).unwrap();
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["init", "-b", "dev"])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", path.join("absent-test-config"))
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success());
+    }
+
+    #[test]
+    fn discovered_failed_inspection_preserves_unknown_row_and_verified_neighbor() {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "repoticker-inspection-{}-{timestamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&base).unwrap();
+        let fixture = Fixture(base);
+        let good = fixture.0.join("good");
+        let bad = fixture.0.join("bad");
+        git_init(&good);
+        git_init(&bad);
+        let discovered = git::discover(&fixture.0).unwrap();
+        assert_eq!(discovered.len(), 2);
+        let broken = bad.join(".git/index");
+        fs::write(&broken, b"broken index").unwrap();
+        let inspected = git::inspect_all(discovered);
+        assert!(inspected
+            .iter()
+            .any(|(path, result)| path.ends_with("bad") && result.is_err()));
+        assert!(inspected
+            .iter()
+            .any(|(path, result)| path.ends_with("good") && result.is_ok()));
+
+        let mut errors = Vec::new();
+        let rows =
+            summarize_inspections(&RemoteFetchState::default(), inspected, &mut errors).unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(rows.len(), 2);
+        let unknown = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(unknown["name"], "bad");
+        assert_eq!(unknown["branch"], "—");
+        assert_eq!(unknown["sync_state"], "unknown");
+        assert_eq!(unknown["fetch_required"], true);
+        for field in ["upstream", "ahead", "behind", "dirty", "github_repo"] {
+            assert!(unknown[field].is_null(), "{field} must be unknown");
+        }
+        let verified = serde_json::to_value(&rows[1]).unwrap();
+        assert_eq!(verified["name"], "good");
+        assert_eq!(verified["branch"], "dev");
+        assert_eq!(verified["dirty"], false);
+        assert_eq!(verified["ahead"], 0);
+        assert_eq!(verified["behind"], 0);
+        assert_eq!(verified["fetch_required"], false);
+        assert!(git::safe_sync(&bad).is_err());
+        assert_eq!(fs::read(&broken).unwrap(), b"broken index");
+        fs::remove_file(broken).unwrap();
+        let mut errors = Vec::new();
+        let rows = summarize_inspections(
+            &RemoteFetchState::default(),
+            git::inspect_all(git::discover(&fixture.0).unwrap()),
+            &mut errors,
+        )
+        .unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(rows[0].branch, "dev");
+        assert!(!rows[0].fetch_required);
+    }
+}
 
 #[cfg(test)]
 mod git_target_admission_tests {

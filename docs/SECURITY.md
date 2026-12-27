@@ -28,6 +28,11 @@ Cancel does not. Since the config store and Keyring are independent,
 failure to delete the credential after switching to polling must keep
 Settings open for an explicit retry, never report successful cleanup and
 never reconnect the relay. GitHub OAuth credentials are not affected.
+On Windows, explicit uninstaller Delete application data removes both exact
+app-owned Generic credential entries (GitHub and Relay), independently of
+whether the other exists. Unchecked removal and upgrade retain both. Never
+enumerate or delete unrelated credentials; an unsuccessful deletion other
+than absence must be reported without claiming successful cleanup.
 Native Linux/Windows acceptance and real
 webhook recovery must be verified before enabling Hybrid in a release.
 

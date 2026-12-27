@@ -10,6 +10,16 @@ RepoTicker v1.1.1 was published on 13 December 2026 from the approved `main` rel
 
 The distribution contains a Linux DEB package, Linux AppImage and Windows NSIS installer. The Windows installer is **not code-signed**. Downloadable binaries are hosted in the product distribution rather than attached to the GitHub Release. Verify the published SHA-256 hash before installing.
 
+The native RepoTicker DEB requires the operating system's Git executable,
+not an optional recommendation or a bundled substitute. Declare Git as a
+direct mandatory package dependency alongside the existing layer-shell
+requirement. Bundle admission verifies both direct dependency relations.
+The isolated Ubuntu candidate transaction checks that Git was not already
+present, that package-manager installation supplies it, and that it can
+initialize and resolve a synthetic checkout. Actual installed desktop
+discovery remains a separate acceptance check; existing immutable packages
+and publication pointers are unchanged.
+
 ## Native AppStream metadata
 
 The next candidate includes one upstream `com.morozhenko.repoticker.metainfo.xml` for native software-center discovery. Keep the existing application ID, `repoticker.desktop`, executable and truthful tray-led interaction. The release version bump must also add its truthful AppStream release entry. Keep the candidate version, latest AppStream entry, Cargo lock and release notes aligned; bundle fixtures must use the current candidate version, not a previously published version. Validate the component offline, include identical metadata in DEB/AppImage and propagate its exact bytes and mode into the derived archive, RPM and eligible channel recipes. The previous published package and hash remain unchanged; compatibility checks for previously frozen artifacts continue to admit their exact historical inventory. Do not enable a new store or reinterpret the package format as a Flathub submission.

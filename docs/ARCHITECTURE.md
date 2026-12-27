@@ -219,8 +219,10 @@ screen-reader labels and drafts-on-close cleanup. Size the Settings window
 to show the whole normal form on common desktop work areas while clamping
 its logical height to the scaled available work area on smaller screens.
 No fixed height minimum may exceed that area. Keep the existing fixed width,
-titlebar and footer; scroll the form independently and keep the window within
-the vertical work area where platform positioning is available.
+titlebar and footer; scroll the form independently. If the area cannot fit
+the pinned chrome, form padding and one control, scroll the whole window so
+all essential controls remain reachable. Keep the window within the vertical
+work area where platform positioning is available.
 Do not make the window impossible to reposition or close on Wayland.
 
 ## Settings information architecture and acceptance criteria

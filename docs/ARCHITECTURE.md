@@ -209,7 +209,12 @@ The Disconnect action must stay available whenever a stored secret exists,
 regardless of transport health or source selection, and must only stage
 removal until explicit Settings OK. A cancelled Settings session retains
 the prior saved credential. Pending removal must never silently switch
-the user's selected Hybrid source to Polling.
+the user's selected Hybrid source to Polling. Explicit GitHub disconnection from
+a saved Hybrid configuration must not depend on relay connectivity or secret
+availability when the valid saved Worker origin and relay draft are unchanged.
+Commit the GitHub disconnect only on OK; preserve the independent Hybrid mode,
+origin and relay credential. Do not waive validation for new or edited relay
+configuration, or start a new sign-in while disconnection is pending.
 
 On desktops where the KDE server-side titlebar still displays window-manager
 minimize controls despite Tauri minimizable=false, use a small application

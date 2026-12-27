@@ -75,6 +75,12 @@ empty or exhaustive scope, even when other rows match an explicit selection.
 Continue filtering unsupported string identities and never request an
 unverified repository.
 
+An installation inventory is complete only after a short terminal page and
+a consistent provider `total_count` matching the number of unique validated
+installations. Missing, invalid or changing totals leave coverage incomplete;
+identical overlaps never count twice. The bounded page ceiling and conflicting
+identity rejection remain unchanged.
+
 Settings installation and repository pagination belongs to its current
 authorization/owner generation. Once that generation is invalidated,
 discard the in-flight response and stop before requesting another page.
@@ -222,7 +228,12 @@ titlebar with only a Close control, native authenticated window drag, and
 Cancel-equivalent semantics for closing. Retain keyboard accessibility,
 screen-reader labels and drafts-on-close cleanup. Size the Settings window
 to show the whole normal form on common desktop work areas while clamping
-to the monitor height on smaller screens; scrolling remains the fallback.
+its logical height to the scaled available work area on smaller screens.
+No fixed height minimum may exceed that area. Keep the existing fixed width,
+titlebar and footer; scroll the form independently. If the area cannot fit
+the pinned chrome, form padding and one control, scroll the whole window so
+all essential controls remain reachable. Keep the window within the vertical
+work area where platform positioning is available.
 Do not make the window impossible to reposition or close on Wayland.
 
 ## Settings information architecture and acceptance criteria

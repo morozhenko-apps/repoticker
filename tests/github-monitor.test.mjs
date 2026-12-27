@@ -14,7 +14,7 @@ test("single available GitHub App installation is selected automatically", async
   const get = async path => {
     paths.push(path);
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(14, "team")] };
+      return { total_count: 1, installations: [installation(14, "team")] };
     if (path.startsWith("/user/installations/14/repositories?"))
       return { repositories: [{ full_name: "team/service" }] };
     throw Error("unexpected path: " + path);
@@ -40,7 +40,7 @@ test("single available GitHub App installation is selected automatically", async
 test("multiple installations require explicit account choice", async () => {
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(1, "one"), installation(2, "two")] };
+      return { total_count: 2, installations: [installation(1, "one"), installation(2, "two")] };
     return { repositories: [{ full_name: "two/app" }] };
   };
   const noChoice = await collectForAccount({ get });
@@ -60,7 +60,7 @@ test("multiple installations require explicit account choice", async () => {
 test("inaccessible or missing repository list cannot fabricate zero jobs", async () => {
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(5, "org")] };
+      return { total_count: 1, installations: [installation(5, "org")] };
     return { repositories: [] };
   };
   const result = await collectForAccount({ get });
@@ -71,7 +71,7 @@ test("inaccessible or missing repository list cannot fabricate zero jobs", async
 test("truncated >100 repository scope forces running/queue to unknown", async () => {
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(9, "org")] };
+      return { total_count: 1, installations: [installation(9, "org")] };
     if (path.includes("page=1")) return {
       repositories: Array.from({ length: 100 }, (_, i) => ({
         full_name: "org/repo-" + i
@@ -94,7 +94,7 @@ test("installation pagination preserves truncation evidence", async () => {
   const get = async path => {
     const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
     assert.ok(page >= 1 && page <= 10);
-    return { installations: Array.from({ length: 100 }, (_, i) => {
+    return { total_count: 1000, installations: Array.from({ length: 100 }, (_, i) => {
       const id = (page - 1) * 100 + i + 1;
       return installation(id, "org" + id);
     }) };
@@ -117,7 +117,7 @@ test("unbounded org repository sets are not silently represented as complete", a
 test("runner-only permission denial gives a bounded diagnostic and keeps job totals", async () => {
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(14, "team")] };
+      return { total_count: 1, installations: [installation(14, "team")] };
     if (path.startsWith("/user/installations/14/repositories?"))
       return { repositories: [{ full_name: "team/service" }] };
     throw Error("unexpected path");
@@ -139,7 +139,7 @@ test("runner-only permission denial gives a bounded diagnostic and keeps job tot
 test("rate-limited job collection shows explicit rate-limit status without fabricated zero", async () => {
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(14, "team")] };
+      return { total_count: 1, installations: [installation(14, "team")] };
     if (path.startsWith("/user/installations/14/repositories?"))
       return { repositories: [{ full_name: "team/service" }] };
     throw Error("unexpected path");
@@ -452,7 +452,7 @@ for (const transition of ["disconnect", "scope change"]) {
     const calls = [];
     const publications = [];
     const listeners = new Map();
-    const oldPage = { installations: Array.from({ length: 100 }, (_, i) =>
+    const oldPage = { total_count: 101, installations: Array.from({ length: 100 }, (_, i) =>
       installation(i + 1, "old" + i)) };
     startGithubMonitoring({
       schedule: () => {},
@@ -472,7 +472,7 @@ for (const transition of ["disconnect", "scope change"]) {
             return new Promise(resolve => { releaseFirst = resolve; });
           }
           if (args.path === "/user/installations?per_page=100&page=1")
-            return { installations: [installation(101, "new")] };
+            return { total_count: 1, installations: [installation(101, "new")] };
           if (args.path.startsWith("/user/installations/101/repositories?"))
             return { repositories: [] };
           return oldPage;
@@ -701,7 +701,7 @@ test("selected repositories filter Actions calls before counting jobs", async ()
   const observed = [];
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(3, "team")] };
+      return { total_count: 1, installations: [installation(3, "team")] };
     if (path.startsWith("/user/installations/3/repositories?"))
       return { repositories: [
         { full_name: "team/one" }, { full_name: "team/two" }
@@ -723,7 +723,7 @@ test("selected repositories filter Actions calls before counting jobs", async ()
 
 test("revoked selected repository never fabricates complete job counts", async () => {
   const get = async path => path.startsWith("/user/installations?")
-    ? { installations: [installation(3, "team")] }
+    ? { total_count: 1, installations: [installation(3, "team")] }
     : { repositories: [{ full_name: "team/one" }] };
   let collected = false;
   const result = await collectForAccount({
@@ -746,7 +746,7 @@ test("revoked selected repository never fabricates complete job counts", async (
 test("selected repo outside first 100 remains addressable within authorized pagination", async () => {
   const get = async path => {
     if (path.startsWith("/user/installations?"))
-      return { installations: [installation(3, "team")] };
+      return { total_count: 1, installations: [installation(3, "team")] };
     if (/[?&]page=1(?:&|$)/.test(path))
       return { repositories: Array.from({ length: 100 }, (_, i) =>
         ({ full_name: "team/project" + i })) };

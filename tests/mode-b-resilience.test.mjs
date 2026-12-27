@@ -252,7 +252,7 @@ test("Mode B installations: ten full pages retain incomplete authorization evide
   const paths = [];
   const inventory = await listAvailableInstallations(async path => {
     paths.push(path);
-    return { installations: Array.from({ length: 100 }, (_, index) => ({
+    return { total_count: 1000, installations: Array.from({ length: 100 }, (_, index) => ({
       id: paths.length * 100 + index + 1,
       account: { login: "account-" + paths.length + "-" + index }
     })) };

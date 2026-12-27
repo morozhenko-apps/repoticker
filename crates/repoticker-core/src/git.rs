@@ -441,14 +441,14 @@ fn receive_owned_pipe(
             // Confirm closure of the inherited pipe when termination succeeds.
             // If a helper escaped its group, the second wait is still finite
             // and the result remains an explicit error, never success.
-            let closed = cleanup.is_ok()
-                && matches!(
-                    receiver.recv_timeout(PROCESS_REAP_GRACE),
-                    Ok(Ok(_)) | Ok(Err(_))
-                );
             let detail = match cleanup {
-                Ok(()) if closed => "owned helper group stopped".to_owned(),
-                Ok(()) => "owned helper cleanup could not be confirmed".to_owned(),
+                Ok(()) => match receiver.recv_timeout(PROCESS_REAP_GRACE) {
+                    Ok(Ok(_)) => "owned helper termination requested; pipe EOF observed".to_owned(),
+                    Ok(Err(_)) => {
+                        "owned helper termination requested; pipe drain failed".to_owned()
+                    }
+                    Err(_) => "owned helper cleanup could not be confirmed".to_owned(),
+                },
                 Err(err) => format!("owned helper termination failed: {err}"),
             };
             Err(GitError(format!(
@@ -2115,76 +2115,178 @@ mod owned_git_process_tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn helper_holding_pipe_after_parent_exit_is_stopped_without_killing_unrelated_process() {
-        use std::fs;
-        use std::time::{SystemTime, UNIX_EPOCH};
+    mod inherited_pipe_fixture {
+        use super::*;
+        use std::{
+            ffi::{c_int, c_short, c_ulong, c_void},
+            os::{
+                fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+                unix::process::CommandExt,
+            },
+        };
 
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let pid_file = std::env::temp_dir().join(format!(
-            "repoticker-inherited-stdout-{}-{nonce}.pid",
-            std::process::id()
-        ));
-        let mut unrelated = Command::new("sleep").arg("30").spawn().unwrap();
-        let mut command = Command::new("sh");
-        // Pass the temporary pathname as argv, never interpolate it into
-        // a shell command. The background child inherits both output pipes.
-        command
-            .arg("-c")
-            .arg("sleep 300 & printf '%s\\n' \"$!\" > \"$1\"")
-            .arg("sh")
-            .arg(&pid_file);
+        #[repr(C)]
+        struct PollFd {
+            fd: c_int,
+            events: c_short,
+            revents: c_short,
+        }
 
-        let result = run_bounded_command(
-            &mut command,
-            Duration::from_secs(10),
-            "Git output capture could not complete",
-        );
-        let owned_pid = fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok());
-        // /proc reports Z for a killed-but-not-yet-reaped helper. This
-        // distinguishes it from a still-running process on Linux.
-        let state = owned_pid.and_then(|pid| {
-            fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|text| {
-                    text.rsplit_once(") ")
-                        .and_then(|(_, tail)| tail.chars().next())
-                })
-        });
-        let unrelated_alive = unrelated.try_wait().unwrap().is_none();
-        // Ensure a failed assertion cannot leak the fixture's helper.
-        if let (Some(pid), Some(running)) = (owned_pid, state) {
-            if running != 'Z' && running != 'X' {
-                let _ = Command::new("kill")
-                    .arg("-KILL")
-                    .arg(pid.to_string())
-                    .status();
+        // Test-only Linux process handles: a numerical PID may be reused,
+        // whereas a pidfd always refers to the same original helper.
+        unsafe extern "C" {
+            fn pidfd_open(pid: c_int, flags: u32) -> c_int;
+            fn pidfd_send_signal(
+                pidfd: c_int,
+                signal: c_int,
+                info: *const c_void,
+                flags: u32,
+            ) -> c_int;
+            fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+        }
+
+        fn wait_readable(fd: RawFd, deadline: Instant) -> io::Result<bool> {
+            const POLLIN: c_short = 0x001;
+            const POLLHUP: c_short = 0x010;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let millis = remaining.as_millis().min(c_int::MAX as u128) as c_int;
+                let mut descriptor = PollFd {
+                    fd,
+                    events: POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: poll receives one initialized descriptor for the
+                // lifetime of the call; its timeout is bounded.
+                let status = unsafe { poll(&mut descriptor, 1, millis) };
+                match status {
+                    0 => return Ok(false),
+                    1 if descriptor.revents & (POLLIN | POLLHUP) != 0 => return Ok(true),
+                    1 => return Err(io::Error::other("unexpected poll event")),
+                    _ => {
+                        let error = io::Error::last_os_error();
+                        if error.kind() != io::ErrorKind::Interrupted {
+                            return Err(error);
+                        }
+                        if Instant::now() >= deadline {
+                            return Ok(false);
+                        }
+                    }
+                }
             }
         }
-        let _ = unrelated.kill();
-        let _ = unrelated.wait();
-        let _ = fs::remove_file(&pid_file);
 
-        let error = result.expect_err("inherited pipe must fail closed");
-        assert!(
-            error.0.contains("stdout held open by a descendant"),
-            "{error}"
-        );
-        assert!(error.0.contains("owned helper group stopped"), "{error}");
-        assert!(
-            owned_pid.is_some(),
-            "background helper PID must be recorded"
-        );
-        assert!(
-            state.is_none() || matches!(state, Some('Z' | 'X')),
-            "inherited-pipe helper must be terminated, actual state: {state:?}"
-        );
-        assert!(unrelated_alive, "unrelated process must not be killed");
+        struct Helper(OwnedFd);
+
+        impl Helper {
+            fn open(pid: c_int) -> io::Result<Self> {
+                // SAFETY: no flags; the returned descriptor, if valid, is
+                // uniquely owned here and closes via OwnedFd.
+                let raw = unsafe { pidfd_open(pid, 0) };
+                if raw < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Self(unsafe { OwnedFd::from_raw_fd(raw) }))
+            }
+
+            fn exited(&self, deadline: Instant) -> io::Result<bool> {
+                wait_readable(self.0.as_raw_fd(), deadline)
+            }
+        }
+
+        impl Drop for Helper {
+            fn drop(&mut self) {
+                // Only clean the original helper if exit was not confirmed.
+                // Never send a signal using a potentially recycled PID.
+                if !matches!(self.exited(Instant::now()), Ok(true)) {
+                    // SAFETY: owned pidfd, no optional siginfo, zero flags.
+                    unsafe {
+                        pidfd_send_signal(self.0.as_raw_fd(), 9, std::ptr::null(), 0);
+                    }
+                    let _ = self.exited(Instant::now() + PROCESS_REAP_GRACE);
+                }
+            }
+        }
+
+        fn capture_helper(parent: &mut Child) -> io::Result<Helper> {
+            let stdout = parent.stdout.as_mut().expect("fixture stdout");
+            if !wait_readable(stdout.as_raw_fd(), Instant::now() + PROCESS_REAP_GRACE)? {
+                return Err(io::Error::other("fixture did not announce helper"));
+            }
+            // The shell writes one small PID line atomically, then blocks
+            // on stdin while the long-lived helper holds inherited pipes.
+            let mut line = [0; 32];
+            let length = stdout.read(&mut line)?;
+            let pid = std::str::from_utf8(&line[..length])
+                .ok()
+                .and_then(|text| text.trim().parse::<c_int>().ok())
+                .filter(|pid| *pid > 0)
+                .ok_or_else(|| io::Error::other("fixture did not announce a valid helper"))?;
+            Helper::open(pid)
+        }
+
+        #[test]
+        fn helper_holding_pipe_after_parent_exit_is_stopped_without_killing_unrelated_process() {
+            let mut command = Command::new("sh");
+            command
+                .args(["-c", "sleep 300 & printf '%s\n' \"$!\"; read -r release"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0);
+            let mut parent = command.spawn().unwrap();
+            let helper = match capture_helper(&mut parent) {
+                Ok(helper) => helper,
+                Err(error) => {
+                    // The unreaped parent still identifies our own group.
+                    let _ = terminate_fetch_group(parent.id());
+                    let _ = parent.wait();
+                    panic!("cannot capture fixture helper: {error}");
+                }
+            };
+            let mut unrelated = match Command::new("sleep").arg("30").spawn() {
+                Ok(child) => child,
+                Err(error) => {
+                    let _ = terminate_fetch_group(parent.id());
+                    let _ = parent.wait();
+                    panic!("cannot launch unrelated fixture: {error}");
+                }
+            };
+            // Release the handshake only after acquiring the original pidfd.
+            // wait_owned_child is the real production bounded process path
+            // used by run_bounded_command and Fetch.
+            drop(parent.stdin.take());
+            let result = wait_owned_child(
+                parent,
+                Duration::from_secs(10),
+                "Git output capture could not complete",
+            );
+            // EOF can be observed while Linux is still completing exit in
+            // the kernel. Wait for the original process's terminal event,
+            // not an arbitrary sleep or a single /proc state sample.
+            let exited = helper.exited(Instant::now() + PROCESS_REAP_GRACE);
+            let unrelated_alive = unrelated.try_wait().unwrap().is_none();
+            let _ = unrelated.kill();
+            let _ = unrelated.wait();
+
+            let error = result.expect_err("inherited pipe must fail closed");
+            assert!(
+                error.0.contains("stdout held open by a descendant"),
+                "{error}"
+            );
+            assert!(
+                exited.unwrap(),
+                "original helper did not exit within cleanup grace"
+            );
+            assert!(
+                error
+                    .0
+                    .contains("owned helper termination requested; pipe EOF observed"),
+                "{error}"
+            );
+            assert!(error.0.contains("outcome unknown"), "{error}");
+            assert!(unrelated_alive, "unrelated process must not be killed");
+        }
     }
 
     #[test]

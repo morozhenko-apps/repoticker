@@ -1,6 +1,6 @@
 // Per-checkout completion events may overtake an earlier full local scan.
 function unknownRepository(repo) {
-  return { ...repo, branch: "—", upstream: null, ahead: null, behind: null,
+  return { ...repo, branch: "—", upstream: null, ahead: null, behind: null, dirty: null,
     sync_state: "unknown", fetch_required: true };
 }
 

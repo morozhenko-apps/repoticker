@@ -226,7 +226,8 @@ export function retainMonitorPresentation(previous, next, kind, reason) {
 
 export function startGithubMonitoring({ invoke, event, onError = () => {},
   collect = collectForAccount, schedule = setInterval, onStage = () => {},
-  onRefreshState = () => {}, onCiStatus = null, onDetailPresentation = () => {}, now = () => Date.now() }) {
+  onRefreshState = () => {}, onCiStatus = null, onDetailPresentation = () => {},
+  now = () => performance.now(), wallNow = () => Date.now() }) {
   let busy = false;
   let rerunKind = null;
   let deferredAutomaticKind = null;
@@ -284,8 +285,9 @@ export function startGithubMonitoring({ invoke, event, onError = () => {},
   async function publishObservation(next, message, kind, reason, revision, authorized = true) {
     const presentation = authorized
       ? retainMonitorPresentation(lastPresented, next, kind, reason) : null;
-    const detail = reason === "rate_limited" && cooldownUntil > now()
-      ? githubFailureMessage("rate_limited") + " Retry after: " + new Date(cooldownUntil).toISOString()
+    const remaining = cooldownUntil - now();
+    const detail = reason === "rate_limited" && remaining > 0
+      ? githubFailureMessage("rate_limited") + " Retry after: " + new Date(wallNow() + remaining).toISOString()
       : message;
     await publish(authorized, presentation, detail, revision);
     if (revision === selectionRevision) lastPresented = presentation;

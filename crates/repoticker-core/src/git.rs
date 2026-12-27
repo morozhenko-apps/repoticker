@@ -1068,7 +1068,13 @@ fn safe_pull_with_checkpoints(
             // @{upstream} may point to after our final inspection.
             required(
                 repo,
-                &["merge", "--ff-only", "--quiet", &expected_upstream_tip],
+                &[
+                    "merge",
+                    "--ff-only",
+                    "--no-overwrite-ignore",
+                    "--quiet",
+                    &expected_upstream_tip,
+                ],
             )?;
             Ok(OperationOutcome::Updated(commits))
         }

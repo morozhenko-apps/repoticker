@@ -291,6 +291,135 @@ fn untracked_and_dirty_files_skip_without_stashing() {
     );
 }
 
+fn write_fixture_file(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn prepare_ignored_collision(f: &Fixture, incoming_path: &str) {
+    // The local exclusion is not a tracked edit. Adding ignored paths to
+    // normal status would incorrectly mark unrelated build output as dirty.
+    fs::write(f.local.join(".git/info/exclude"), "/collision\n").unwrap();
+    write_fixture_file(&f.seed, incoming_path, "upstream bytes");
+    write_fixture_file(&f.seed, "tracked.txt", "incoming tracked update");
+    run(&f.seed, &["add", "--", incoming_path, "tracked.txt"]);
+    run(&f.seed, &["commit", "-m", "incoming collision"]);
+    run(&f.seed, &["push", "origin", "dev"]);
+    git::fetch(&f.local).unwrap();
+    // An explicit command-line guard must beat the checkout's merge options.
+    run(
+        &f.local,
+        &["config", "branch.dev.mergeOptions", "--overwrite-ignore"],
+    );
+}
+
+fn assert_ignored_collision_refused(f: &Fixture, sync: bool) {
+    let snapshot = git::inspect(&f.local).unwrap();
+    assert!(!snapshot.dirty);
+    assert_eq!(snapshot.decision, SyncDecision::FastForward { commits: 1 });
+    let head = run(&f.local, &["rev-parse", "HEAD"]);
+    let refs = run(&f.local, &["show-ref"]);
+    let index = run(&f.local, &["ls-files", "--stage"]);
+    let outcome = if sync {
+        git::safe_sync(&f.local)
+    } else {
+        git::safe_pull(&f.local)
+    };
+    assert!(outcome.is_err(), "ignored collision must abort");
+    assert_eq!(run(&f.local, &["rev-parse", "HEAD"]), head);
+    assert_eq!(run(&f.local, &["show-ref"]), refs);
+    assert_eq!(run(&f.local, &["ls-files", "--stage"]), index);
+    assert_eq!(run(&f.local, &["branch", "--show-current"]), "dev");
+    assert_eq!(run(&f.local, &["status", "--porcelain"]), "");
+    assert_eq!(
+        fs::read_to_string(f.local.join("tracked.txt")).unwrap(),
+        "base\n"
+    );
+}
+
+#[test]
+fn safe_pull_and_sync_refuse_ignored_file_directory_collisions() {
+    // Exact ignored file; directory replaced by file; file replaced by
+    // directory; existing ignored descendant overwritten by incoming tree.
+    for (incoming, local) in [
+        ("collision", "collision"),
+        ("collision", "collision/local.txt"),
+        ("collision/item.txt", "collision"),
+        ("collision/item.txt", "collision/item.txt"),
+    ] {
+        for sync in [false, true] {
+            let f = Fixture::new();
+            prepare_ignored_collision(&f, incoming);
+            write_fixture_file(&f.local, local, "local bytes");
+            assert_ignored_collision_refused(&f, sync);
+            let path = f.local.join(local);
+            assert!(path.symlink_metadata().unwrap().file_type().is_file());
+            assert_eq!(fs::read_to_string(&path).unwrap(), "local bytes");
+            if local.starts_with("collision/") {
+                assert!(f.local.join("collision").is_dir());
+            } else {
+                assert!(f.local.join("collision").is_file());
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn safe_pull_and_sync_preserve_ignored_symlink_and_target() {
+    for sync in [false, true] {
+        let f = Fixture::new();
+        prepare_ignored_collision(&f, "collision");
+        let target = f.base.join("symlink-target.txt");
+        fs::write(&target, "outside checkout bytes").unwrap();
+        let link = f.local.join("collision");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_ignored_collision_refused(&f, sync);
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "outside checkout bytes"
+        );
+    }
+}
+
+#[test]
+fn safe_pull_and_sync_keep_unrelated_ignored_files_and_fast_forward() {
+    for sync in [false, true] {
+        let f = Fixture::new();
+        prepare_ignored_collision(&f, "elsewhere.txt");
+        write_fixture_file(&f.local, "collision/cache.txt", "local bytes");
+        let snapshot = git::inspect(&f.local).unwrap();
+        assert!(!snapshot.dirty);
+        assert_eq!(snapshot.decision, SyncDecision::FastForward { commits: 1 });
+        let result = if sync {
+            git::safe_sync(&f.local)
+        } else {
+            git::safe_pull(&f.local)
+        };
+        assert_eq!(result.unwrap(), git::OperationOutcome::Updated(1));
+        assert_eq!(
+            run(&f.local, &["rev-parse", "HEAD"]),
+            run(&f.seed, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(
+            fs::read_to_string(f.local.join("collision/cache.txt")).unwrap(),
+            "local bytes"
+        );
+        assert_eq!(
+            fs::read_to_string(f.local.join("elsewhere.txt")).unwrap(),
+            "upstream bytes"
+        );
+        assert_eq!(
+            fs::read_to_string(f.local.join("tracked.txt")).unwrap(),
+            "incoming tracked update"
+        );
+        assert_eq!(run(&f.local, &["status", "--porcelain"]), "");
+    }
+}
+
 #[test]
 fn divergent_commits_skip_without_merge() {
     let f = Fixture::new();

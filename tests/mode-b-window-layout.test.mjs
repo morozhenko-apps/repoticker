@@ -25,7 +25,8 @@ test("Given bounded KDE Settings height When rendering Then footer is a sibling 
 test("Given short Settings viewport When laying out Then title and footer retain space while form may scroll", () => {
   const body = settingsCss.match(/body\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*\}/);
   assert.ok(body, "body must be a vertical flex container");
-  const finalShell = [...settingsCss.matchAll(/\.settings-shell\s*\{([^}]+)\}/g)].at(-1)?.[1];
+  const finalShell = [...settingsCss.matchAll(/\.settings-shell\s*\{([^}]+)\}/g)]
+    .findLast(match => /height:\s*auto/.test(match[1]))?.[1];
   assert.ok(finalShell);
   for (const rule of [/height:\s*auto/, /flex:\s*1 1 auto/, /min-height:\s*0/])
     assert.match(finalShell, rule);
@@ -40,8 +41,13 @@ test("Given short Settings viewport When laying out Then title and footer retain
   assert.match(titlebar, /flex:\s*0 0 30px/);
   const window = conf.app.windows.find(item => item.label === "settings");
   assert.ok(window);
-  assert.ok(window.minHeight >= 30 + 58 + 34,
-    "minimum Settings height must accommodate titlebar, footer and one control");
+  assert.equal(window.minHeight, undefined, "a native height floor must not defeat work-area clamping");
+  // The separate whole-window scroll fallback keeps controls reachable even
+  // if the area cannot fit pinned title/footer and one form control.
+  assert.match(settingsCss, /@media \(max-height: 146px\)\s*\{\s*html\s*\{[^}]*overflow-y:\s*auto/);
+  const tiny = settingsCss.slice(settingsCss.indexOf("@media (max-height: 146px)"));
+  assert.match(tiny, /body\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*visible/);
+  assert.match(tiny, /\.settings-shell\s*\{[^}]*flex:\s*0 0 auto;[^}]*overflow-y:\s*visible/);
 });
 
 test("Given very long localized errors When rendering footer Then error text can wrap without shrinking buttons", () => {

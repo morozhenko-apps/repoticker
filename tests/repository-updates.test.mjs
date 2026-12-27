@@ -62,6 +62,7 @@ test("failed inspection is unknown and ineligible, not a fabricated clean or CI 
   const unknown = snapshot.repositories[0];
   assert.equal(unknown.branch, "—");
   assert.equal(unknown.behind, null);
+  assert.equal(unknown.dirty, null);
   assert.equal(unknown.fetch_required, true);
   assert.equal(repoRowIndicator(unknown, "success").kind, "unknown");
   assert.equal(syncReadyCommitCount(snapshot.repositories), 2);
@@ -87,4 +88,18 @@ test("native completion contains a real inspection, after recording Fetch and be
   assert.match(listener, /repositoryUpdates.complete\(snapshot, payload.path, payload.repository \?\? null\)/);
   assert.match(listener, /paintCiIndicator\(row, repo\)/);
   assert.doesNotMatch(listener, /get_snapshot|replaceChildren|perform_git_action/);
+});
+
+test("full scan retains unknown discovered row until verified status returns", () => {
+  const updates = createRepositoryUpdates();
+  const unknown = { ...repo("a"), branch: "—", upstream: null, ahead: null, behind: null,
+    dirty: null, sync_state: "unknown", fetch_required: true, github_repo: null };
+  const failedScan = { repositories: [unknown, repo("b", 2)] };
+  const snapshot = updates.reconcile(failedScan, updates.revision());
+  assert.equal(snapshot.repositories.length, 2);
+  assert.equal(repoRowIndicator(snapshot.repositories[0], "success").kind, "unknown");
+  assert.equal(syncReadyCommitCount(snapshot.repositories), 2);
+  const recovered = updates.reconcile(initial(), updates.revision());
+  assert.equal(recovered.repositories.length, 2);
+  assert.equal(syncReadyCommitCount(recovered.repositories), 5);
 });

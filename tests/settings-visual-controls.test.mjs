@@ -77,7 +77,13 @@ test("Settings scrolls vertically when repository selections expand beyond the w
   const win = conf.app.windows.find(w => w.label === "settings");
   assert.ok(win, "Settings window exists");
   assert.deepEqual([win.width, win.minWidth, win.maxWidth], [660, 660, 660]);
-  assert.deepEqual([win.height, win.minHeight, win.maxHeight], [780, 600, 800]);
+  assert.deepEqual([win.height, win.maxHeight], [780, 800]);
+  assert.equal(win.minHeight, undefined, "a fixed minimum must not override a smaller logical work area");
+  const native = readFileSync(new URL("../apps/desktop/src-tauri/src/main.rs", import.meta.url), "utf8");
+  const show = native.slice(native.indexOf("fn show_settings("), native.indexOf("fn show_about("));
+  assert.match(show, /monitor\.work_area\(\)/);
+  assert.match(show, /settings_work_area_height\(area\.size\.height, scale\)/);
+  assert.doesNotMatch(show, /monitor\.size\(\)|clamp\(600/);
   assert.equal(win.decorations, false, "custom header removes KDE minimization control");
   assert.match(html, /id="settings-titlebar"/);
   assert.match(html, /id="settings-close"/);

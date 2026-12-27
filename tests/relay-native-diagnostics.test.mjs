@@ -82,13 +82,13 @@ test("settings cannot minimize and keeps a draggable Close-only titlebar", () =>
   assert.equal(window.decorations, false);
   assert.equal(window.minimizable, false);
   assert.equal(window.maximizable, false);
-  assert.deepEqual([window.minHeight, window.height, window.maxHeight], [600, 780, 800]);
+  assert.deepEqual([window.minHeight, window.height, window.maxHeight], [undefined, 780, 800]);
   assert.match(html, /id="settings-close"[^>]*aria-label="Close"/);
   assert.match(js, /byId\("settings-close"\)\.addEventListener\("click", cancelSettings\)/);
   assert.match(js, /invoke\("start_settings_drag"\)/);
   assert.match(main, /fn start_settings_drag\(app: AppHandle\) -> Result<\(\), String>/);
   assert.match(main, /window\.start_dragging\(\)/);
-  assert.match(main, /window\.set_size\(tauri::LogicalSize::new\(660\.0, height\)\)/);
+  assert.match(main, /window\s*\.set_size\(tauri::LogicalSize::new\(660\.0, height\)\)/);
 });
 
 test("credential Disconnect does not depend on network state or Settings loading", () => {

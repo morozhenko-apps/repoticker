@@ -215,7 +215,12 @@ The Disconnect action must stay available whenever a stored secret exists,
 regardless of transport health or source selection, and must only stage
 removal until explicit Settings OK. A cancelled Settings session retains
 the prior saved credential. Pending removal must never silently switch
-the user's selected Hybrid source to Polling.
+the user's selected Hybrid source to Polling. Explicit GitHub disconnection from
+a saved Hybrid configuration must not depend on relay connectivity or secret
+availability when the valid saved Worker origin and relay draft are unchanged.
+Commit the GitHub disconnect only on OK; preserve the independent Hybrid mode,
+origin and relay credential. Do not waive validation for new or edited relay
+configuration, or start a new sign-in while disconnection is pending.
 
 On desktops where the KDE server-side titlebar still displays window-manager
 minimize controls despite Tauri minimizable=false, use a small application
@@ -223,7 +228,12 @@ titlebar with only a Close control, native authenticated window drag, and
 Cancel-equivalent semantics for closing. Retain keyboard accessibility,
 screen-reader labels and drafts-on-close cleanup. Size the Settings window
 to show the whole normal form on common desktop work areas while clamping
-to the monitor height on smaller screens; scrolling remains the fallback.
+its logical height to the scaled available work area on smaller screens.
+No fixed height minimum may exceed that area. Keep the existing fixed width,
+titlebar and footer; scroll the form independently. If the area cannot fit
+the pinned chrome, form padding and one control, scroll the whole window so
+all essential controls remain reachable. Keep the window within the vertical
+work area where platform positioning is available.
 Do not make the window impossible to reposition or close on Wayland.
 
 ## Settings information architecture and acceptance criteria

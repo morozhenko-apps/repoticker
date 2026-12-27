@@ -193,9 +193,10 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
               if (delayedInstallations) return delayedInstallations;
               if (options.installationPages) {
                 const page = Number(args.path.match(/[?&]page=(\d+)/)?.[1] ?? 1);
-                return { installations: options.installationPages[page - 1] ?? [] };
+                return { total_count: options.installationTotalCount ?? new Set(options.installationPages.flat().map(item => item.id)).size,
+                  installations: options.installationPages[page - 1] ?? [] };
               }
-              return { installations: [
+              return { total_count: 2, installations: [
                 { id: 1, account: { login: "one" } },
                 { id: 2, account: { login: "two" } }
               ] };
@@ -400,6 +401,23 @@ test("Previously authorized unique installation initializes missing scope withou
   } finally { ui.restore(); }
 });
 
+test("Given an incomplete singleton inventory When Settings opens Then no account is auto-initialized", async () => {
+  const ui = await fixture("incomplete-singleton-no-autobind", true, [], {
+    initialMonitorOrg: null,
+    installationTotalCount: 2,
+    installationPages: [[{ id: 1, account: { login: "one" } }]]
+  });
+  try {
+    assert.equal(ui.monitorOrg, null);
+    assert.equal(ui.node("github-monitor-scope").hidden, false);
+    assert.equal(ui.node("github-monitor-scope").value, "");
+    assert.match(ui.node("github-auth-message").textContent, /installation list incomplete/i);
+    assert.ok(!ui.calls.some(([name]) => name === "github_set_monitor_org"));
+    assert.ok(!ui.calls.some(([name, args]) =>
+      name === "github_api_get" && args.path.includes("/repositories?")));
+  } finally { ui.restore(); }
+});
+
 test("New GitHub authorization with one installation keeps Cancel/revocation safe until OK", async () => {
   const ui = await fixture("single-new-device-flow", false, [], {
     installationPages: [[{ id: 1, account: { login: "one" } }]]
@@ -596,7 +614,7 @@ test("late installation API response cannot resurrect Settings account controls 
     await ui.node("github-disconnect").fire("click");
     assert.equal(ui.node("github-monitor-scope-row").hidden, true);
     assert.equal(ui.node("github-repo-controls").hidden, true);
-    ui.releaseInstallations({ installations: [
+    ui.releaseInstallations({ total_count: 1, installations: [
       { id: 1, account: { login: "one" } }
     ] });
     await tick();
@@ -3030,7 +3048,7 @@ test("Existing saved scope does not require the pending installation inventory t
     assert.equal(ui.node("apply-settings").disabled, false);
     assert.ok(!ui.calls.some(([name]) => name === "github_set_monitor_org"));
   } finally {
-    ui.releaseInstallations({ installations: [] });
+    ui.releaseInstallations({ total_count: 0, installations: [] });
     await tick();
     await tick();
     ui.restore();
@@ -3089,7 +3107,7 @@ test("Given a full stale installation page When disconnecting Then no subsequent
   try {
     assert.equal(calls().length, 1);
     await ui.node("github-disconnect").fire("click");
-    ui.releaseInstallations({ installations: Array.from({ length: 100 }, (_, i) =>
+    ui.releaseInstallations({ total_count: 101, installations: Array.from({ length: 100 }, (_, i) =>
       ({ id: i + 1, account: { login: "fixture-" + i } })) });
     await tick(); await tick();
     assert.equal(calls().length, 1, "stale authorization must stop pagination");

@@ -3245,3 +3245,120 @@ test("Given a native close rejection When cancelling Then no raw error is render
     assert.equal(ui.node("message").textContent, "Cannot close Settings.");
   } finally { ui.restore(); }
 });
+
+for (const [label, relayStored, relayStatusError] of [
+  ["stored", true, false], ["absent", false, false], ["unavailable", true, true]
+]) {
+  test(`Given unchanged saved Hybrid with relay secret ${label} When GitHub disconnects on OK Then only GitHub credential is removed`, async () => {
+    const ui = await fixture("hybrid-github-disconnect-" + label, true, ["one/core"], {
+      connectionMode: "hybrid", relayUrl: "https://worker.example.com/",
+      relayStored, relayStatusError, relayTransportPhase: "fallback", relayTransportReason: "network"
+    });
+    try {
+      await ui.node("github-disconnect").fire("click");
+      assert.equal(ui.node("github-connection-indicator").textContent, "Pending disconnect");
+      assert.equal(ui.node("github-connect").hidden, true);
+      assert.equal(ui.node("apply-settings").disabled, false);
+      assert.equal(ui.tokenRemoved, false);
+      await ui.node("github-connect").fire("click");
+      assert.ok(!ui.calls.some(([name]) => name === "github_begin"));
+      await ui.dispatchAuth();
+      assert.equal(ui.node("github-connection-indicator").textContent, "Pending disconnect");
+      assert.equal(ui.node("apply-settings").disabled, false);
+      await ui.node("apply-settings").fire("click");
+      assert.equal(ui.closed, true);
+      assert.equal(ui.tokenRemoved, true);
+      assert.equal(ui.connectionMode, "hybrid");
+      assert.equal(ui.relayUrl, "https://worker.example.com/");
+      assert.equal(ui.relayStored, relayStored);
+      assert.equal(ui.relayPending, null);
+      assert.equal(ui.monitorOrg, "one");
+      assert.deepEqual(ui.monitorRepositories, ["one/core"]);
+      assert.equal(ui.calls.filter(([name]) => name === "github_disconnect").length, 1);
+      assert.ok(!ui.calls.some(([name]) => ["save_settings", "github_set_monitor_org",
+        "relay_stage_secret", "relay_clear_secret", "relay_commit_secret_draft"].includes(name)));
+      ui.setRelayPhaseWithoutEvent("fallback", "github");
+      await ui.dispatchOpened();
+      assert.equal(ui.node("github-connection-mode").value, "hybrid");
+      assert.equal(ui.node("github-worker-url").value, "https://worker.example.com/");
+      assert.equal(ui.node("github-connection-indicator").textContent, "Not connected");
+      assert.equal(ui.node("github-connect").hidden, false);
+      assert.equal(ui.node("relay-connection-state").dataset.state, "fallback");
+      assert.match(ui.node("relay-connection-detail").textContent, /GitHub authorization is unavailable/);
+    } finally { ui.restore(); }
+  });
+}
+
+test("Given pending GitHub disconnect in unchanged Hybrid When Cancel Then both committed credentials are preserved", async () => {
+  const ui = await fixture("hybrid-github-disconnect-cancel", true, [], {
+    connectionMode: "hybrid", relayUrl: "https://worker.example.com/", relayStored: true
+  });
+  try {
+    await ui.node("github-disconnect").fire("click");
+    assert.equal(ui.node("apply-settings").disabled, false);
+    await ui.node("cancel-settings").fire("click");
+    assert.equal(ui.closed, true);
+    assert.equal(ui.tokenRemoved, false);
+    assert.equal(ui.relayStored, true);
+    assert.equal(ui.connectionMode, "hybrid");
+    assert.ok(!ui.calls.some(([name]) => name === "github_disconnect"));
+    await ui.dispatchOpened();
+    assert.equal(ui.node("github-disconnect").hidden, false);
+    assert.equal(ui.node("github-connect").hidden, true);
+  } finally { ui.restore(); }
+});
+
+test("Given failed explicit GitHub disconnect in Hybrid When OK fails Then retain retryable draft and relay preferences", async () => {
+  const ui = await fixture("hybrid-github-disconnect-failed", true, [], {
+    connectionMode: "hybrid", relayUrl: "https://worker.example.com/", relayStored: true,
+    disconnectError: true
+  });
+  try {
+    await ui.node("github-disconnect").fire("click");
+    await ui.node("apply-settings").fire("click");
+    assert.equal(ui.closed, false);
+    assert.equal(ui.tokenRemoved, false);
+    assert.equal(ui.relayStored, true);
+    assert.equal(ui.connectionMode, "hybrid");
+    assert.equal(ui.node("github-connection-indicator").textContent, "Pending disconnect");
+    assert.equal(ui.node("apply-settings").disabled, false);
+    assert.match(ui.node("message").textContent, /Cannot disconnect GitHub/);
+  } finally { ui.restore(); }
+});
+
+for (const change of ["invalid-url", "edited-url", "candidate-secret", "remove-secret", "new-hybrid"]) {
+  test(`Given ${change} relay draft When GitHub disconnect is pending Then no invalid or edited relay setup bypasses validation`, async () => {
+    const ui = await fixture("hybrid-github-disconnect-edited-" + change, true, [], {
+      connectionMode: change === "new-hybrid" ? "polling" : "hybrid",
+      relayUrl: change === "new-hybrid" ? null : "https://worker.example.com/",
+      relayStored: change === "edited-url" || change === "remove-secret",
+      relayTransportPhase: "fallback"
+    });
+    try {
+      if (change === "new-hybrid") {
+        ui.node("github-connection-mode").value = "hybrid";
+        await ui.node("github-connection-mode").fire("change");
+        ui.node("github-worker-url").value = "https://worker.example.com/";
+        await ui.node("github-worker-url").fire("input");
+      } else if (change === "invalid-url" || change === "edited-url") {
+        ui.node("github-worker-url").value = change === "invalid-url" ? "http://invalid" : "https://other.example.com/";
+        await ui.node("github-worker-url").fire("input");
+      } else if (change === "candidate-secret") {
+        ui.node("relay-secret-mask").value = "A".repeat(64);
+        await ui.node("relay-secret-mask").fire("input");
+      } else {
+        await ui.node("relay-remove-secret").fire("click");
+      }
+      await ui.node("github-disconnect").fire("click");
+      assert.equal(ui.node("apply-settings").disabled, true);
+      await ui.node("apply-settings").fire("click");
+      assert.equal(ui.closed, false);
+      assert.equal(ui.tokenRemoved, false);
+      assert.ok(!ui.calls.some(([name]) => ["save_settings", "github_disconnect",
+        "relay_stage_secret", "relay_commit_secret_draft"].includes(name)));
+      await ui.node("cancel-settings").fire("click");
+      assert.equal(ui.tokenRemoved, false);
+      assert.equal(ui.relayPending, null);
+    } finally { ui.restore(); }
+  });
+}

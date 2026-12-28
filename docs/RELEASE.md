@@ -187,9 +187,12 @@ unexpected records, and exact Fedora target and network policy. Recheck
 the current release, exact prepared SRPM hash and inventory immediately
 before the one upload. Record the release run and exact prepared public
 SRPM digest in the authenticated writer job metadata and bounded intent
-receipt. An existing attempt or incomplete reconciliation blocks another
-POST. The upload is attempted exactly once, even if its response is partial,
-lost or ambiguous. Use bounded read-only provider inventory comparison
+receipt. An existing attempt for the same release or incomplete reconciliation
+blocks another POST. For earlier releases, a complete authenticated job
+inventory proving that both writers were skipped is no-write evidence,
+even when Actions reports the workflow as successful. A skipped upstream
+job or aggregate success alone is not writer evidence. The upload is
+attempted exactly once, even if its response is partial, lost or ambiguous. Use bounded read-only provider inventory comparison
 against the complete pre-upload baseline: exactly one new build with
 compatible returned identity is eligible for reconciliation. Missing,
 contradictory, duplicate, foreign or unresolved records never establish

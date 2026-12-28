@@ -202,6 +202,40 @@ class UpdateTests(unittest.TestCase):
         native=self.job(previous,u.UPDATE_NATIVE,"success",3,("Verify native signed package installation through COPR","Record verified COPR delivery"))
         self.verify_history(self.history_fixture(previous,[first,writer,native]))
 
+    def test_skipped_writers_are_no_write_even_when_workflow_succeeds(self):
+        for conclusion in ("success", "failure", "cancelled", "skipped"):
+            for name in (u.LEGACY_WRITER, "submit-update", "COPR upload", "COPR upload  ",
+                         "COPR upload 16 " + "a" * 64):
+                with self.subTest(conclusion=conclusion, name=name):
+                    previous = self.run_row(18, "COPR update 16", conclusion=conclusion)
+                    first = self.job(previous, u.FIRST_WRITER, "skipped", 1)
+                    writer = self.job(previous, name, "skipped", 2)
+                    read_only = self.job(previous, u.UPDATE_PREPARE, "skipped", 3)
+                    native = self.job(previous, u.UPDATE_NATIVE, "skipped", 4)
+                    jobs = [first, writer, read_only, native]
+                    self.verify_history(self.history_fixture(previous, jobs))
+                    read_only["conclusion"] = "success"
+                    self.verify_history(self.history_fixture(previous, jobs))
+                    native["conclusion"] = "success"
+                    with self.assertRaisesRegex(ValueError, "update-previous-delivery-unresolved"):
+                        self.verify_history(self.history_fixture(previous, jobs))
+
+    def test_skipped_history_requires_exact_completed_no_write_inventory(self):
+        previous = self.run_row(18, "COPR update 16", conclusion="success")
+        first = self.job(previous, u.FIRST_WRITER, "skipped", 1)
+        writer = self.job(previous, "submit-update", "skipped", 2)
+        for jobs in ([writer], [first], [first, writer, self.job(previous, u.LEGACY_WRITER, "skipped", 3)],
+                     [first | {"conclusion": "success"}, writer],
+                     [first, writer | {"status": "in_progress"}],
+                     [first, writer | {"steps": [{"conclusion": "success"}]}],
+                     [first | {"steps": [{"conclusion": "success"}]}, writer],
+                     [first, writer, self.job(previous, "unknown writer", "success", 3)]):
+            with self.subTest(jobs=jobs), self.assertRaises(ValueError):
+                self.verify_history(self.history_fixture(previous, jobs))
+        previous["display_title"] = "COPR update 17"
+        with self.assertRaisesRegex(ValueError, "update-previous-attempt"):
+            self.verify_history(self.history_fixture(previous, [first, writer]))
+
     def test_historical_only_exact_approved_failed_and_native_tuple(self):
         h=u.HISTORICAL
         failed=self.run_row(h["delivery"],f"COPR update {h['release']}",event="workflow_dispatch",sha=h["head"])

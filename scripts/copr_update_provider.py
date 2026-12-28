@@ -108,6 +108,7 @@ ID = r"[1-9][0-9]{0,19}"
 SHA = r"[a-f0-9]{64}"
 LEGACY_WRITER = "Submit strictly newer COPR release once (not publication)"
 FIRST_WRITER = "Submit first verified SRPM (not publication)"
+UPDATE_PREPARE = "Admit verified populated COPR release update (read-only)"
 UPDATE_NATIVE = "Verify published COPR source and signed Fedora update"
 LEGACY_NATIVE = "Verify published COPR source and signed Fedora transaction"
 RECOVER_SOURCE = "Reconcile exact failed COPR update (read-only)"
@@ -141,7 +142,8 @@ def checked_jobs(run, api):
 
 
 def update_writer(job):
-    return job["name"] == LEGACY_WRITER or job["name"].startswith("COPR upload ") or job["name"] == "submit-update"
+    return (job["name"] in {LEGACY_WRITER, "submit-update", "COPR upload"} or
+            job["name"].startswith("COPR upload "))
 
 
 def single_writer(jobs):
@@ -150,9 +152,15 @@ def single_writer(jobs):
     return writers[0]
 
 
+def skipped_job(job):
+    steps = job.get("steps")
+    return (job["conclusion"] == "skipped" and isinstance(steps, list) and
+            all(isinstance(step, dict) and step.get("conclusion") == "skipped" for step in steps))
+
+
 def no_first_writer(jobs):
     first = [job for job in jobs if job["name"] == FIRST_WRITER]
-    require(len(first) == 1 and first[0]["conclusion"] == "skipped", "update-previous-delivery-writer")
+    require(len(first) == 1 and skipped_job(first[0]), "update-previous-delivery-writer")
 
 
 def step_succeeded(job, name):
@@ -245,7 +253,10 @@ def previous_resolved(row, rows, current_main, api):
     no_first_writer(jobs)
     writer = single_writer(jobs)
     if writer["conclusion"] == "skipped":
-        require(previous["conclusion"] != "success", "update-previous-delivery-unresolved")
+        # A skipped job can yield aggregate workflow success. Use the complete
+        # authenticated job inventory, not the aggregate conclusion, as proof.
+        require(all(skipped_job(job) or job["name"] == UPDATE_PREPARE for job in jobs),
+                "update-previous-delivery-unresolved")
         return
     if previous["conclusion"] == "success":
         writer_parameters(previous, writer)

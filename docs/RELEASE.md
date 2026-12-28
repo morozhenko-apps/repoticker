@@ -185,15 +185,34 @@ known project/build inventory, an existing succeeded baseline matching the
 repository metadata, no pending, unresolved, same/newer, conflicting or
 unexpected records, and exact Fedora target and network policy. Recheck
 the current release, exact prepared SRPM hash and inventory immediately
-before the one upload. Record the admission identity in the workflow run
-and a bounded submission intent/receipt; an existing attempt, ambiguous
-provider response or incomplete reconciliation blocks another POST.
-Verify the exact returned build and uploaded source digest, read back
-the matching repository metadata digest and independently perform the
-existing pinned-key Fedora signed DNF install/loader/removal gate.
-A bounded read-only wait may end pending; subsequent verification is
-read-only and never restarts submission. Only provider success plus
-public/native acceptance indicates verified delivery.
+before the one upload. Record the release run and exact prepared public
+SRPM digest in the authenticated writer job metadata and bounded intent
+receipt. An existing attempt or incomplete reconciliation blocks another
+POST. The upload is attempted exactly once, even if its response is partial,
+lost or ambiguous. Use bounded read-only provider inventory comparison
+against the complete pre-upload baseline: exactly one new build with
+compatible returned identity is eligible for reconciliation. Missing,
+contradictory, duplicate, foreign or unresolved records never establish
+no-write proof. The provider may expose incomplete metadata during import;
+require exact uploaded source digest before accepting the build, public
+repository metadata digest and existing pinned-key signed Fedora
+install/loader/removal before verified delivery.
+
+If read-only reconciliation cannot finish in the original run, a separate
+credential-free verification selects the exact failed writer run and
+provider build. Re-derive the official release identity and expected SRPM
+digest from the writer's authenticated run/job metadata, verify the build
+and public repository through the same native gate, and bind the completed
+read-only native verification job to the precise failed writer, release,
+provider build and digest. A later update may proceed only with a unique
+matching trusted successful receipt and no writer in that verification
+run. A skipped, failed, cancelled, mismatched, replayed or foreign receipt
+never clears an unresolved writer. The already independently verified
+historical delivery with a legacy static writer name has one exact pinned
+reconciliation outcome; no arbitrary historical exceptions. These public
+identities use existing Actions run/job metadata, not a separate durable
+receipt store. Only provider success plus public/native acceptance
+indicates verified delivery.
 
 The one approved catch-up for the current already published release may
 use the exact original successful tag run after promotion of delivery-only

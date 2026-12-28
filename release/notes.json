@@ -1,4 +1,4 @@
 {
-  "version": "1.2.0",
-  "notes": "The GitHub Actions panel now shows job and runner details, including workflow, branch, active step and required labels. Waiting and queued jobs are distinguished, and incomplete activity data is marked unknown. Git synchronization is safer during active operations; account switching, repository discovery and temporary monitoring failures are handled more reliably. Adds Linux TAR.GZ and RPM packages alongside DEB and AppImage."
+  "version": "1.2.1",
+  "notes": "RepoTicker keeps discovered repositories visible when status or inventory evidence is incomplete, preserves ignored local files during safe updates, retains eligible notifications, and uses monotonic monitoring deadlines. GitHub disconnect, settings layout, and Windows credential cleanup are improved. Debian packages now declare Git explicitly."
 }

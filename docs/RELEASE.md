@@ -169,9 +169,38 @@ current release source, provider build, uploaded SRPM bytes, published RPM diges
 and COPR signing key, then runs an isolated Fedora signed DNF transaction.
 A provider response with partial source metadata is not proof of publication;
 keep the precise build identity and verify available fields without repeating a POST.
-Later automatic dispatch and version updates require the verified first
-submission and explicit version-reconciliation contract. Expect and reconcile each
-enabled store independently against its actual version; a missing workflow,
-failed build or delayed provider acceptance is not implicit success. Preserve
-the verified direct hub and existing signing. See the [common distribution
+Routine updates of the already verified populated RepoTicker project use the
+independent workflow only after an exact successful tag-push release, with
+current main, tag, repository, release metadata and public manifest identity
+reconciled. The first writer remains empty-only and separately disabled.
+The explicit, default-off update switch and the existing scoped protected
+COPR environment admit the distinct regular writer; do not broaden provider
+permissions or bypass review requirements. The owner must independently
+pin the previously accepted public COPR key fingerprint. Unavailable or
+changed fingerprint blocks all updates.
+
+Admit only strict numeric upstream versions newer than every complete
+provider build and current public package. Require fully paginated, stable,
+known project/build inventory, an existing succeeded baseline matching the
+repository metadata, no pending, unresolved, same/newer, conflicting or
+unexpected records, and exact Fedora target and network policy. Recheck
+the current release, exact prepared SRPM hash and inventory immediately
+before the one upload. Record the admission identity in the workflow run
+and a bounded submission intent/receipt; an existing attempt, ambiguous
+provider response or incomplete reconciliation blocks another POST.
+Verify the exact returned build and uploaded source digest, read back
+the matching repository metadata digest and independently perform the
+existing pinned-key Fedora signed DNF install/loader/removal gate.
+A bounded read-only wait may end pending; subsequent verification is
+read-only and never restarts submission. Only provider success plus
+public/native acceptance indicates verified delivery.
+
+The one approved catch-up for the current already published release may
+use the exact original successful tag run after promotion of delivery-only
+changes; verify the current main checkout is its descendant and allow only
+reviewed delivery paths. Keep the same admission, single-upload and prior
+attempt guards; no arbitrary historical release or manual retry lane.
+Expect and reconcile each enabled store independently against its actual
+version; a missing workflow, failed build or delayed acceptance is not
+implicit success. Preserve the verified direct hub and existing signing. See the [common distribution
 contract](https://github.com/morozhenko-apps/security/blob/dev/docs/RELEASE_CONTRACT.md#multi-channel-distribution-and-public-download-metadata).

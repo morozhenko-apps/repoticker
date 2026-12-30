@@ -46,7 +46,8 @@ function emittedCalls(source) {
 test("native warning diagnostics retain stage but never format raw OS errors", () => {
   assert.match(native, /fn native_warning\(stage: &'static str, _error: impl std::fmt::Display\)/);
   assert.match(native, /eprintln!\("RepoTicker native warning: stage=\{stage\}"\)/);
-  assert.equal((native.match(/native_warning\("[a-z0-9_]+", error\)/g) || []).length, 17);
+  assert.equal((native.match(/native_warning\("[a-z0-9_]+", error\)/g) || []).length, 18);
+  assert.match(native, /native_warning\("settings_close_request_failed", error\)/);
   assert.equal((surface.match(/crate::native_warning\("[a-z0-9_]+", error\)/g) || []).length, 2);
   for (const moduleSource of [native, surface]) {
     const emitted = emittedCalls(moduleSource);

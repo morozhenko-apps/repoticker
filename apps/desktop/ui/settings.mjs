@@ -1302,6 +1302,11 @@ const cancelSettings = async () => {
 };
 byId("cancel-settings").addEventListener("click", cancelSettings);
 byId("settings-close").addEventListener("click", cancelSettings);
+window.__TAURI__?.event?.listen?.("repoticker-settings-close-requested", () => {
+  // The native window remains visible while Cancel runs. Ignore a late
+  // duplicate after a successful close; the next open resets this flag.
+  if (!settingsNeedsRefreshOnFocus) return cancelSettings();
+});
 byId("apply-settings").addEventListener("click", async () => {
   if (saving || settingsLoading || settingsInitFailed || githubCheckFailed ||
       githubPending || githubStarting || !repoChoiceValid() || !validRelayDraft() ||

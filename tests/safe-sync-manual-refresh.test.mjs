@@ -47,7 +47,16 @@ test("native safe sync action is sequential, non-force and rechecked", () => {
   assert.match(pushBody, /"push",\s*"--porcelain",\s*"--no-follow-tags"/);
   const pushCall = pushBody.match(/required\(\s*repo,\s*&\[\s*"push",[\s\S]*?\],\s*\)\?/);
   assert.ok(pushCall, "Safe push must invoke an explicit argv-only Git push");
-  assert.doesNotMatch(pushCall[0], /--force|--mirror|--all/);
+  assert.doesNotMatch(pushCall[0], /"--force"|--mirror|--all|--no-verify/);
+  assert.match(pushCall[0], /&lease,\s*&pin\.remote,\s*&refspec/);
+  assert.match(pushBody, /let lease = format!\("--force-with-lease=\{\}:\{\}", pin\.branch_ref, pin\.upstream_tip\)/);
+  assert.match(pushBody, /let refspec = format!\("\{\}:\{\}", pin\.head, pin\.branch_ref\)/);
+  const ancestry = pushBody.indexOf("verify_strict_push_ancestry(repo, &pin.upstream_tip, &pin.head)?");
+  assert.ok(ancestry >= 0 && ancestry < probe, "prove actual ancestry before the remote probe");
+  assert.match(git, /"--no-replace-objects"[\s,]*"merge-base"[\s,]*"--is-ancestor"/);
+  assert.match(git, /command\.env\("GIT_GRAFT_FILE", "NUL"\)/);
+  assert.match(git, /command\.env\("GIT_GRAFT_FILE", "\/dev\/null"\)/);
+  assert.match(pushBody, /safe_push_result\(&result, &pin, first\.ahead\)/);
   assert.match(html, /<span class="action-label">Safe sync<\/span>/);
   assert.match(app, /runGitAction\("safe_sync"\)/);
   assert.match(app, /\["safeSync", "safe_sync"\]/);

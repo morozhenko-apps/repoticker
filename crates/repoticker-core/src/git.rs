@@ -1130,9 +1130,73 @@ fn parse_single_remote_branch(raw: &str, branch_ref: &str) -> Result<String, Git
     Ok(oid.to_owned())
 }
 
-/// Push only a strictly-ahead, clean, fully checked branch to its
-/// same-named configured upstream, without force, tags or default refspecs.
-/// Both tips and remote routing are checked again before the network write.
+/// Prove strict ancestry over actual commit objects, independently of
+/// local replacement refs and legacy grafts. The override is local to this
+/// read-only process; ordinary Git configuration and hooks remain intact.
+fn verify_strict_push_ancestry(repo: &Path, upstream: &str, head: &str) -> Result<(), GitError> {
+    if head == upstream {
+        return Err(GitError("Safe push requires strictly ahead history".into()));
+    }
+    let mut command = git_command(
+        repo,
+        &[
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            upstream,
+            head,
+        ],
+    );
+    #[cfg(windows)]
+    command.env("GIT_GRAFT_FILE", "NUL");
+    #[cfg(not(windows))]
+    command.env("GIT_GRAFT_FILE", "/dev/null");
+    let output = run_bounded_command(
+        &mut command,
+        LOCAL_GIT_TIMEOUT,
+        "Git ancestry check timed out",
+    )?;
+    check_git_process_startup(&output)?;
+    if !output.status.success() {
+        return Err(GitError(
+            "Safe push requires verified fast-forward ancestry".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Git can report an already-current destination before enforcing a stale
+/// lease. That is a successful no-op, not evidence that this operation pushed.
+fn safe_push_result(
+    raw: &str,
+    pin: &SafePushPin,
+    ahead: u64,
+) -> Result<OperationOutcome, GitError> {
+    let expected = format!("{}:{}", pin.head, pin.branch_ref);
+    let mut rows = raw.lines().filter(|line| line.contains('\t'));
+    let row = rows
+        .next()
+        .ok_or_else(|| GitError("Safe push result is unavailable".into()))?;
+    let mut fields = row.splitn(3, '\t');
+    let flag = fields.next();
+    if rows.next().is_some()
+        || fields.next() != Some(expected.as_str())
+        || fields.next().is_none_or(str::is_empty)
+    {
+        return Err(GitError("Safe push result is inconsistent".into()));
+    }
+    match flag {
+        Some(" ") => Ok(OperationOutcome::Pushed(ahead)),
+        Some("=") => Ok(OperationOutcome::AlreadyCurrent),
+        _ => Err(GitError(
+            "Safe push did not report a fast-forward or current branch".into(),
+        )),
+    }
+}
+
+/// Push only a strictly-ahead, clean, fully checked branch to its same-named
+/// configured upstream. The exact lease constrains the old branch tip; the
+/// independent immutable ancestry proof forbids any history replacement.
 pub fn safe_push(repo: &Path) -> Result<OperationOutcome, GitError> {
     safe_push_with_checkpoint(repo, || {})
 }
@@ -1218,7 +1282,10 @@ fn safe_push_with_checkpoint(
         return Err(GitError("Repository changed during Safe sync".into()));
     }
 
-    // Non-force push alone would recreate a deleted upstream branch.
+    // The local inspection may use replacement/graft history. A lease is
+    // safe only when the exact immutable object graph separately proves FF.
+    verify_strict_push_ancestry(repo, &pin.upstream_tip, &pin.head)?;
+
     // Read the exact live ref without changing local remote-tracking refs.
     let live = required(
         repo,
@@ -1245,20 +1312,24 @@ fn safe_push_with_checkpoint(
     if !safe_push_source_unchanged(repo, &first, &pin)? {
         return Err(GitError("Repository changed during Safe sync".into()));
     }
-    // Git's ordinary non-force push rejects remote non-fast-forwards.
-    // A commit OID avoids pushing a moving local branch expression.
+    // The remote may still change before push's advertisement or before
+    // receive-pack applies it. Constrain the exact destination and old OID;
+    // the immutable ancestry proof above means this lease cannot authorize
+    // a non-fast-forward. Do not retry or bypass ordinary Git hooks.
+    let lease = format!("--force-with-lease={}:{}", pin.branch_ref, pin.upstream_tip);
     let refspec = format!("{}:{}", pin.head, pin.branch_ref);
-    required(
+    let result = required(
         repo,
         &[
             "push",
             "--porcelain",
             "--no-follow-tags",
+            &lease,
             &pin.remote,
             &refspec,
         ],
     )?;
-    Ok(OperationOutcome::Pushed(first.ahead))
+    safe_push_result(&result, &pin, first.ahead)
 }
 
 /// One user action chooses a safe direction from the current *fetched* refs.
@@ -1336,7 +1407,10 @@ mod windows_git_process_tests {
 
 #[cfg(test)]
 mod concurrent_git_tests {
-    use super::{safe_pull_with_checkpoints, safe_push_with_checkpoint};
+    use super::{
+        safe_pull_with_checkpoints, safe_push_result, safe_push_with_checkpoint,
+        verify_strict_push_ancestry, OperationOutcome, SafePushPin,
+    };
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -1629,6 +1703,286 @@ mod concurrent_git_tests {
         );
         let head = git(&checkout.root, &["rev-parse", "HEAD"]);
         (checkout, remote, head)
+    }
+
+    fn import_fixture_commit(checkout: &Checkout, remote: &Path, oid: &str) {
+        git(remote, &["fetch", checkout.root.to_str().unwrap(), oid]);
+    }
+
+    #[test]
+    fn safe_push_remote_deleted_after_probe_does_not_recreate_it() {
+        let (checkout, remote, ahead_head) = ahead_with_bare_remote();
+        let result = safe_push_with_checkpoint(&checkout.root, || {
+            git(&remote, &["update-ref", "-d", "refs/heads/dev"]);
+        });
+        assert!(result.is_err());
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&remote)
+            .args(["show-ref", "--verify", "--quiet", "refs/heads/dev"])
+            .status()
+            .unwrap();
+        assert!(!output.success());
+        assert_eq!(git(&checkout.root, &["rev-parse", "HEAD"]), ahead_head);
+        assert!(git(&checkout.root, &["status", "--porcelain"]).is_empty());
+    }
+
+    #[test]
+    fn safe_push_remote_rewound_after_probe_does_not_advance_it() {
+        let (checkout, remote, ahead_head) = ahead_with_bare_remote();
+        let result = safe_push_with_checkpoint(&checkout.root, || {
+            git(&remote, &["update-ref", "refs/heads/dev", &checkout.base]);
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            git(&remote, &["rev-parse", "refs/heads/dev"]),
+            checkout.base
+        );
+        assert_eq!(git(&checkout.root, &["rev-parse", "HEAD"]), ahead_head);
+        assert!(git(&checkout.root, &["status", "--porcelain"]).is_empty());
+    }
+
+    #[test]
+    fn safe_push_remote_advanced_to_intermediate_ancestor_after_probe_does_not_push() {
+        let (checkout, remote, intermediate) = ahead_with_bare_remote();
+        git(
+            &checkout.root,
+            &["commit", "--allow-empty", "-m", "second ahead"],
+        );
+        let ahead_head = git(&checkout.root, &["rev-parse", "HEAD"]);
+        import_fixture_commit(&checkout, &remote, &intermediate);
+        let result = safe_push_with_checkpoint(&checkout.root, || {
+            git(&remote, &["update-ref", "refs/heads/dev", &intermediate]);
+        });
+        assert!(result.is_err());
+        assert_eq!(git(&remote, &["rev-parse", "refs/heads/dev"]), intermediate);
+        assert_eq!(git(&checkout.root, &["rev-parse", "HEAD"]), ahead_head);
+    }
+
+    #[test]
+    fn safe_push_remote_diverged_after_probe_does_not_rewrite_it() {
+        let (checkout, remote, ahead_head) = ahead_with_bare_remote();
+        import_fixture_commit(&checkout, &remote, &checkout.alternate_tip);
+        let result = safe_push_with_checkpoint(&checkout.root, || {
+            git(
+                &remote,
+                &["update-ref", "refs/heads/dev", &checkout.alternate_tip],
+            );
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            git(&remote, &["rev-parse", "refs/heads/dev"]),
+            checkout.alternate_tip
+        );
+        assert_eq!(git(&checkout.root, &["rev-parse", "HEAD"]), ahead_head);
+    }
+
+    #[test]
+    fn safe_push_remote_already_at_head_after_probe_reports_current_without_claiming_push() {
+        let (checkout, remote, ahead_head) = ahead_with_bare_remote();
+        import_fixture_commit(&checkout, &remote, &ahead_head);
+        let result = safe_push_with_checkpoint(&checkout.root, || {
+            git(&remote, &["update-ref", "refs/heads/dev", &ahead_head]);
+        });
+        assert_eq!(result.unwrap(), OperationOutcome::AlreadyCurrent);
+        assert_eq!(git(&remote, &["rev-parse", "refs/heads/dev"]), ahead_head);
+        assert_eq!(git(&checkout.root, &["rev-parse", "HEAD"]), ahead_head);
+    }
+
+    #[test]
+    fn safe_push_immutable_ancestry_rejects_replaced_and_grafted_history() {
+        let checkout = Checkout::new();
+        assert!(
+            verify_strict_push_ancestry(&checkout.root, &checkout.base, &checkout.first_tip)
+                .is_ok()
+        );
+        assert!(verify_strict_push_ancestry(
+            &checkout.root,
+            &checkout.first_tip,
+            &checkout.first_tip
+        )
+        .is_err());
+        assert!(verify_strict_push_ancestry(
+            &checkout.root,
+            &checkout.first_tip,
+            &checkout.alternate_tip
+        )
+        .is_err());
+        git(
+            &checkout.root,
+            &[
+                "replace",
+                "--graft",
+                &checkout.alternate_tip,
+                &checkout.first_tip,
+            ],
+        );
+        git(
+            &checkout.root,
+            &[
+                "merge-base",
+                "--is-ancestor",
+                &checkout.first_tip,
+                &checkout.alternate_tip,
+            ],
+        );
+        assert!(verify_strict_push_ancestry(
+            &checkout.root,
+            &checkout.first_tip,
+            &checkout.alternate_tip
+        )
+        .is_err());
+        git(&checkout.root, &["replace", "-d", &checkout.alternate_tip]);
+        fs::write(
+            checkout.root.join(".git/info/grafts"),
+            format!("{} {}\n", checkout.alternate_tip, checkout.first_tip),
+        )
+        .unwrap();
+        git(
+            &checkout.root,
+            &[
+                "merge-base",
+                "--is-ancestor",
+                &checkout.first_tip,
+                &checkout.alternate_tip,
+            ],
+        );
+        assert!(verify_strict_push_ancestry(
+            &checkout.root,
+            &checkout.first_tip,
+            &checkout.alternate_tip
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn safe_push_refuses_actual_non_fast_forward_even_when_local_history_fakes_ahead() {
+        let checkout = Checkout::new();
+        let remote = checkout.root.join(".git/remote.git");
+        let remote_path = remote.to_str().unwrap();
+        git(&checkout.root, &["init", "--bare", remote_path]);
+        git(
+            &checkout.root,
+            &[
+                "push",
+                remote_path,
+                &format!("{}:refs/heads/dev", checkout.first_tip),
+            ],
+        );
+        git(
+            &checkout.root,
+            &["remote", "set-url", "origin", remote_path],
+        );
+        git(
+            &checkout.root,
+            &["reset", "--hard", &checkout.alternate_tip],
+        );
+        git(
+            &checkout.root,
+            &[
+                "replace",
+                "--graft",
+                &checkout.alternate_tip,
+                &checkout.first_tip,
+            ],
+        );
+        assert_eq!(
+            super::inspect(&checkout.root).unwrap().decision,
+            super::SyncDecision::LocalAhead
+        );
+        let result = safe_push_with_checkpoint(&checkout.root, || {
+            panic!("must reject before remote probe callback")
+        });
+        assert!(result
+            .expect_err("actual non-fast-forward must be refused")
+            .0
+            .contains("verified fast-forward ancestry"));
+        assert_eq!(
+            git(&remote, &["rev-parse", "refs/heads/dev"]),
+            checkout.first_tip
+        );
+        assert_eq!(
+            git(&checkout.root, &["rev-parse", "HEAD"]),
+            checkout.alternate_tip
+        );
+    }
+
+    #[test]
+    fn safe_push_result_rejects_unexpected_or_ambiguous_proof() {
+        let pin = SafePushPin {
+            branch: "dev".into(),
+            remote: "origin".into(),
+            branch_ref: "refs/heads/dev".into(),
+            url: "synthetic".into(),
+            head: "a".repeat(40),
+            upstream_tip: "b".repeat(40),
+        };
+        let refspec = format!("{}:{}", pin.head, pin.branch_ref);
+        assert_eq!(
+            safe_push_result(
+                &format!("To synthetic\n \t{refspec}\told..new\nDone"),
+                &pin,
+                2
+            )
+            .unwrap(),
+            OperationOutcome::Pushed(2)
+        );
+        assert_eq!(
+            safe_push_result(
+                &format!("To synthetic\n=\t{refspec}\t[up to date]\nDone"),
+                &pin,
+                2
+            )
+            .unwrap(),
+            OperationOutcome::AlreadyCurrent
+        );
+        for malformed in [
+            "To synthetic\nDone".into(),
+            format!(" \t{refspec}"),
+            format!(" \t{refspec}\t"),
+            format!(" \t{refspec}\told..new\n=\t{refspec}\t[up to date]"),
+            format!(" \t{}:refs/heads/other\told..new", pin.head),
+            format!(" \t{}:refs/heads/dev\told..new", pin.upstream_tip),
+            format!("+\t{refspec}\tforced"),
+            format!("*\t{refspec}\tnew branch"),
+            format!("!\t{refspec}\trejected"),
+            format!("-\t{refspec}\tdeleted"),
+        ] {
+            assert!(safe_push_result(&malformed, &pin, 2).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_push_preserves_pre_push_hook_rejection_and_success() {
+        use std::os::unix::fs::PermissionsExt;
+        let (checkout, remote, ahead_head) = ahead_with_bare_remote();
+        let hook = checkout.root.join(".git/hooks/pre-push");
+        let marker = checkout.root.join(".git/hook-called");
+        fs::write(
+            &hook,
+            "#!/bin/sh\nprintf 'called\\n' >> .git/hook-called\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(safe_push_with_checkpoint(&checkout.root, || {}).is_err());
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "called\n");
+        assert_eq!(
+            git(&remote, &["rev-parse", "refs/heads/dev"]),
+            checkout.first_tip
+        );
+        fs::write(
+            &hook,
+            "#!/bin/sh\nprintf 'called\\n' >> .git/hook-called\nexit 0\n",
+        )
+        .unwrap();
+        assert_eq!(
+            safe_push_with_checkpoint(&checkout.root, || {}).unwrap(),
+            OperationOutcome::Pushed(1)
+        );
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "called\ncalled\n");
+        assert_eq!(git(&remote, &["rev-parse", "refs/heads/dev"]), ahead_head);
+        assert!(git(&checkout.root, &["status", "--porcelain"]).is_empty());
     }
 
     #[test]

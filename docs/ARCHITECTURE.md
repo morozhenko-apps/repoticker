@@ -225,7 +225,7 @@ configuration, or start a new sign-in while disconnection is pending.
 On desktops where the KDE server-side titlebar still displays window-manager
 minimize controls despite Tauri minimizable=false, use a small application
 titlebar with only a Close control, native authenticated window drag, and
-Cancel-equivalent semantics for closing. Retain keyboard accessibility,
+Cancel-equivalent semantics for closing. A window-manager close request must route to the same Settings Cancel controller while the window is still visible; only successful cancellation may hide it. This invalidates provisional Device Flow and releases its uncommitted credential while retaining committed authentication, and does not interrupt an active OK transaction. Failed cancellation keeps Settings open for recovery. Retain keyboard accessibility,
 screen-reader labels and drafts-on-close cleanup. Size the Settings window
 to show the whole normal form on common desktop work areas while clamping
 its logical height to the scaled available work area on smaller screens.

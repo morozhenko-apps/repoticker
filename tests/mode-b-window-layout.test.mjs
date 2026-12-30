@@ -84,3 +84,18 @@ test("Given fixed-size frameless windows When comparing to CSS Then no layout ad
   assert.doesNotMatch(settingsHtml, /id="settings-minimize"|id="settings-maximize"/);
   assert.match(settingsHtml, /id="settings-titlebar"/);
 });
+
+
+test("Native Settings close routes only to the visible Cancel controller", () => {
+  const native = read("../apps/desktop/src-tauri/src/main.rs");
+  const event = native.slice(native.indexOf("if let tauri::WindowEvent::CloseRequested"),
+    native.indexOf("#[cfg(target_os = \"linux\")]", native.indexOf("if let tauri::WindowEvent::CloseRequested")));
+  assert.match(event, /api\.prevent_close\(\)/);
+  const settings = event.slice(event.indexOf('if window.label() == "settings"'),
+    event.indexOf('if window.label() == "about"'));
+  assert.match(settings, /emit_to\(\s*"settings",\s*"repoticker-settings-close-requested",\s*\(\),?\s*\)/);
+  assert.match(settings, /return;/);
+  assert.doesNotMatch(settings, /\.hide\(|discard_draft|github_disconnect/);
+  const about = event.slice(event.indexOf('if window.label() == "about"'));
+  assert.match(about, /window\.hide\(\)/);
+});

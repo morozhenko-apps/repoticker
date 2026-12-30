@@ -317,6 +317,11 @@ async function fixture(suffix, initiallyConnected, initialRepositories = [], opt
     setAuthStatusError: value => { options.authStatusError = value; },
     setAuthStatusErrorText: value => { options.authStatusErrorText = value; },
     setLanguage: value => { options.language = value; },
+    async dispatchNativeClose() {
+      const handler = listeners.get("repoticker-settings-close-requested");
+      assert.equal(typeof handler, "function", "native close must use the controller");
+      return handler({});
+    },
     async dispatchOpened() {
       await listeners.get("repoticker-settings-opened")?.({});
       await tick();
@@ -3362,3 +3367,120 @@ for (const change of ["invalid-url", "edited-url", "candidate-secret", "remove-s
     } finally { ui.restore(); }
   });
 }
+
+
+test("Native close cancels pending Device Flow and reopening starts a fresh session", async () => {
+  const ui = await fixture("native-close-pending", false);
+  try {
+    await ui.node("github-connect").fire("click");
+    assert.equal(ui.node("github-user-code").textContent, "ABCD-1234");
+    await ui.dispatchNativeClose();
+    const names = ui.calls.map(([name]) => name);
+    assert.ok(names.indexOf("github_cancel") < names.lastIndexOf("close_settings"));
+    assert.equal(ui.closed, true);
+    assert.equal(ui.tokenRemoved, false);
+    assert.equal(ui.node("github-user-code").textContent, "");
+    await ui.dispatchNativeClose();
+    assert.equal(ui.calls.filter(([name]) => name === "close_settings").length, 1);
+    await ui.dispatchOpened();
+    await ui.node("github-connect").fire("click");
+    assert.equal(ui.node("github-user-code").textContent, "ABCD-1234");
+    await ui.dispatchNativeClose();
+    assert.equal(ui.calls.filter(([name]) => name === "github_cancel").length, 2);
+    assert.equal(ui.calls.filter(([name]) => name === "close_settings").length, 2);
+  } finally { ui.restore(); }
+});
+
+test("Native close during device challenge ignores its late response", async () => {
+  let finishBegin;
+  const beginPromise = new Promise(resolve => { finishBegin = resolve; });
+  const ui = await fixture("native-close-inflight", false, [], { beginPromise });
+  try {
+    const begin = ui.node("github-connect").fire("click");
+    await ui.dispatchNativeClose();
+    finishBegin({ userCode: "ABCD-1234" });
+    await begin;
+    assert.equal(ui.closed, true);
+    assert.equal(ui.node("github-user-code").textContent, "");
+    assert.equal(ui.node("github-device-flow").hidden, true);
+    assert.equal(ui.calls.filter(([name]) => name === "github_cancel").length, 1);
+    assert.equal(ui.tokenRemoved, false);
+  } finally { ui.restore(); }
+});
+
+test("Native close revokes only the new provisional credential before hiding", async () => {
+  const ui = await fixture("native-close-provisional", false);
+  try {
+    await ui.node("github-connect").fire("click");
+    ui.authConnected();
+    // The native wallet may already hold a token before the auth event arrives.
+    await ui.dispatchNativeClose();
+    const names = ui.calls.map(([name]) => name);
+    assert.equal(ui.tokenRemoved, true);
+    assert.ok(names.indexOf("github_cancel") < names.lastIndexOf("github_auth_status"));
+    assert.ok(names.lastIndexOf("github_auth_status") < names.indexOf("github_disconnect"));
+    assert.ok(names.indexOf("github_disconnect") < names.indexOf("close_settings"));
+    assert.equal(ui.closed, true);
+    assert.ok(!names.includes("github_set_monitor_org"));
+  } finally { ui.restore(); }
+});
+
+test("Native close retains committed authentication and discards a relay removal draft", async () => {
+  const ui = await fixture("native-close-committed", true, [], {
+    connectionMode: "hybrid", relayStored: true, relayUrl: "https://worker.example.com/"
+  });
+  try {
+    await ui.node("relay-remove-secret").fire("click");
+    assert.equal(ui.relayPending, "remove");
+    await ui.node("github-disconnect").fire("click");
+    await ui.dispatchNativeClose();
+    assert.equal(ui.closed, true);
+    assert.equal(ui.tokenRemoved, false);
+    assert.equal(ui.relayStored, true);
+    assert.equal(ui.relayPending, null);
+    assert.ok(!ui.calls.some(([name]) => name === "github_disconnect" || name === "save_settings"));
+  } finally { ui.restore(); }
+});
+
+for (const failingOperation of ["credential status", "credential disconnect"]) {
+  test(`Native close keeps Settings visible when ${failingOperation} fails`, async () => {
+    const ui = await fixture(`native-close-failure-${failingOperation}`, false, [], {
+      disconnectError: failingOperation === "credential disconnect"
+    });
+    try {
+      await ui.node("github-connect").fire("click");
+      ui.authConnected();
+      if (failingOperation === "credential status") ui.setAuthStatusError(true);
+      await ui.dispatchNativeClose();
+      assert.equal(ui.closed, false);
+      assert.equal(ui.tokenRemoved, false);
+      assert.ok(!ui.calls.some(([name]) => name === "close_settings"));
+    } finally { ui.restore(); }
+  });
+}
+
+test("Native close cannot interrupt an active OK transaction", async () => {
+  let releaseCommit;
+  const relayCommitPromise = new Promise(resolve => { releaseCommit = resolve; });
+  const ui = await fixture("native-close-saving", true, [], { relayCommitPromise });
+  try {
+    const mode = ui.node("github-connection-mode");
+    mode.value = "hybrid";
+    await mode.fire("change");
+    ui.node("github-worker-url").value = "https://worker.example.com/";
+    await ui.node("github-worker-url").fire("input");
+    ui.node("relay-secret-mask").value = "A".repeat(64);
+    await ui.node("relay-secret-mask").fire("input");
+    const applying = ui.node("apply-settings").fire("click");
+    await tick();
+    assert.equal(ui.calls.filter(([name]) => name === "relay_commit_secret_draft").length, 1);
+    await ui.dispatchNativeClose();
+    assert.equal(ui.closed, false);
+    assert.equal(ui.relayPending, "set");
+    releaseCommit();
+    await applying;
+    assert.equal(ui.closed, true);
+    assert.equal(ui.relayStored, true);
+    assert.equal(ui.calls.filter(([name]) => name === "close_settings").length, 1);
+  } finally { ui.restore(); }
+});

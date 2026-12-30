@@ -2476,10 +2476,19 @@ fn main() {
                     let _ = hide_usage_popup(window.app_handle().clone());
                     return;
                 }
-                if window.label() == "settings" || window.label() == "about" {
-                    if window.label() == "settings" {
-                        relay_secret::discard_draft(window.app_handle());
+                if window.label() == "settings" {
+                    // Keep the WebView visible until its existing Cancel path
+                    // finishes provisional authorization and draft cleanup.
+                    if let Err(error) = window.app_handle().emit_to(
+                        "settings",
+                        "repoticker-settings-close-requested",
+                        (),
+                    ) {
+                        native_warning("settings_close_request_failed", error);
                     }
+                    return;
+                }
+                if window.label() == "about" {
                     let _ = window.hide();
                     return;
                 }

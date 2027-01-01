@@ -85,6 +85,34 @@ def public_read(url, limit):
         raise Rejected("public-http") from None
 
 
+def privacy_url(package_id):
+    match = PACKAGE.fullmatch(package_id) if isinstance(package_id, str) else None
+    require(match is not None, "privacy-package-identity")
+    return f"https://morozhenko.com/{match.group(1).lower()}/privacy-policy"
+
+
+def verify_privacy_page(package_id, *, opener=None):
+    """One bounded public availability check, not legal content acceptance."""
+    url = privacy_url(package_id)
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "WinGet-ReleaseVerifier/1.0",
+        "Accept-Encoding": "identity",
+    })
+    opener = opener if opener is not None else urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), NoRedirect())
+    limit = 256 * 1024
+    try:
+        with opener.open(request, timeout=30) as response:
+            require(response.status == 200 and response.geturl() == url, "privacy-http")
+            require(response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() == "text/html",
+                    "privacy-content-type")
+            require(response.headers.get("Content-Encoding", "identity").lower() == "identity", "privacy-encoding")
+            data = response.read(limit + 1)
+            require(0 < len(data) <= limit, "privacy-size")
+    except (OSError, urllib.error.URLError):
+        raise Rejected("privacy-http") from None
+
+
 def profile(package_id, repo, workflow):
     match = PACKAGE.fullmatch(package_id)
     require(match is not None, "package-identity")
@@ -216,6 +244,10 @@ def check_manifests(path, state, installer_type, scope, *, baseline=False):
         text = (path / name).read_text(encoding="utf-8-sig")
         require(scalar(text, "PackageIdentifier") == package, "manifest-package")
         require(scalar(text, "PackageVersion") == version, "manifest-version")
+        if name.startswith(package + ".locale."):
+            default = name == package + ".locale.en-US.yaml"
+            policy = scalar(text, "PrivacyUrl", optional=not default)
+            require(policy is None or policy == privacy_url(package), "manifest-privacy-url")
     installer = (path / (package + ".installer.yaml")).read_text(encoding="utf-8-sig")
     require(scalar(installer, "Architecture").lower() == "x64", "manifest-architecture")
     require(scalar(installer, "InstallerType").lower() == installer_type, "manifest-installer-type")
@@ -276,6 +308,14 @@ def compare_candidate(candidate, baseline, state, installer_type, scope):
         b = (candidate / name).read_text(encoding="utf-8-sig")
         for key in ("Publisher", "PackageName", "Moniker"):
             require(scalar(a, key, optional=True) == scalar(b, key, optional=True), "package-metadata-changed")
+    for name in sorted(p.name for p in baseline.iterdir() if p.name.startswith(state["package"] + ".locale.")):
+        a = (baseline / name).read_text(encoding="utf-8-sig")
+        b = (candidate / name).read_text(encoding="utf-8-sig")
+        default = name == state["package"] + ".locale.en-US.yaml"
+        old_policy = scalar(a, "PrivacyUrl", optional=not default)
+        new_policy = scalar(b, "PrivacyUrl", optional=not default)
+        require(old_policy is None or old_policy == privacy_url(state["package"]), "baseline-privacy-url")
+        require(old_policy == new_policy, "privacy-url-changed")
     return result
 
 
@@ -305,6 +345,7 @@ def main():
         result = catalog_baseline(state, args.root / "baseline", args.installer_type, args.scope)
         print("WinGet admission: " + result)
         if result == "ready":
+            verify_privacy_page(args.package)
             (args.root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             emit({"ready": "true", "state_fingerprint": hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest(),
                   **{k: v for k, v in state.items() if v is not None}})

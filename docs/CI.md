@@ -139,6 +139,18 @@ native install, upgrade, uninstall and reinstall checks on an isolated Windows
 runner. A missing initial catalog entry, a current/newer catalog version or an
 open submission does not authorize another submission.
 
+The shared update gate requires the default locale manifest to retain the
+canonical language-neutral product privacy policy URL (`PrivacyUrl`). Resolve
+that stable URL from the product identity, verify the existing catalog
+manifest and generated candidate, and reject a missing, different, or
+non-HTTPS URL. Preserve any localized policy field exactly as previously
+accepted. Before generation, make one bounded credential-free HTTPS check of
+the canonical policy URL; verify the rendered product-specific content when
+a policy or route is first introduced or changes. An HTTP success alone does
+not prove policy content. Never manufacture a new binary or rewrite an accepted
+version to repair missing catalog metadata; resolve it through the ordinary
+metadata review before the next update.
+
 The candidate stage has no submission credential. The optional submission job
 revalidates the public release, accepted manifest baseline and exact tested
 candidate. It uses a deterministic fork branch, refuses divergent mirror

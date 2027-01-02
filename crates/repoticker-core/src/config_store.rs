@@ -472,6 +472,230 @@ mod tests {
         assert_eq!(last_good, Fixture::pref("ru"));
     }
 
+    #[test]
+    fn given_valid_primary_when_backup_is_unreadable_then_read_ignores_backup() {
+        let f = Fixture::new();
+        save_json(&f.path, &Fixture::pref("en")).unwrap();
+        let primary = fs::read(&f.path).unwrap();
+        let backup = backup_path(&f.path);
+        fs::create_dir(&backup).unwrap();
+
+        assert_eq!(
+            read_json::<Preferences>(&f.path).unwrap(),
+            Some(Fixture::pref("en"))
+        );
+
+        assert_eq!(fs::read(&f.path).unwrap(), primary);
+        assert!(backup.is_dir());
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn given_primary_io_error_when_valid_backup_exists_then_no_mutation_or_recovery() {
+        let f = Fixture::new();
+        fs::create_dir(&f.path).unwrap();
+        let sentinel = f.path.join("owned-fixture.txt");
+        fs::write(&sentinel, b"preserve").unwrap();
+        let backup = backup_path(&f.path);
+        let previous = serde_json::to_vec(&Fixture::pref("en")).unwrap();
+        fs::write(&backup, &previous).unwrap();
+
+        assert!(read_json::<Preferences>(&f.path)
+            .unwrap_err()
+            .contains("Cannot read"));
+
+        assert!(f.path.is_dir());
+        assert_eq!(fs::read(sentinel).unwrap(), b"preserve");
+        assert_eq!(fs::read(backup).unwrap(), previous);
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn given_missing_primary_and_invalid_backup_when_updating_then_defaults_are_not_used() {
+        let f = Fixture::new();
+        let backup = backup_path(&f.path);
+        let damage = br#"{"roots":17}"#;
+        fs::write(&backup, damage).unwrap();
+        let store = JsonStore::default();
+
+        let error = store
+            .update::<Preferences, ()>(
+                &f.path,
+                || panic!("invalid backup must not use defaults"),
+                |_| panic!("invalid backup must not run mutation"),
+            )
+            .unwrap_err();
+
+        assert!(error.contains("backup"));
+        assert!(!f.path.exists());
+        assert_eq!(fs::read(backup).unwrap(), damage);
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn given_schema_damage_when_noop_update_recovers_then_backup_and_quarantine_preserve_bytes() {
+        let f = Fixture::new();
+        let backup = backup_path(&f.path);
+        let previous = b"{ \"roots\": [\"/repo\"], \"language\": \"en\" }\n";
+        let damaged = br#"{"roots":17,"language":"en"}"#;
+        fs::write(&f.path, damaged).unwrap();
+        fs::write(&backup, previous).unwrap();
+        let store = JsonStore::default();
+
+        let result = store
+            .update(
+                &f.path,
+                || panic!("valid backup must prevent defaults"),
+                |prefs: &mut Preferences| {
+                    assert_eq!(*prefs, Fixture::pref("en"));
+                    Ok((prefs.language.clone(), false))
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result, "en");
+        assert_eq!(fs::read(&f.path).unwrap(), previous);
+        assert_eq!(fs::read(&backup).unwrap(), previous);
+        let copies: Vec<_> = fs::read_dir(&f.dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("config.json.corrupt.")
+            })
+            .collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), damaged);
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 3);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&copies[0]).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn given_valid_snapshots_when_transaction_does_not_commit_then_both_bytes_stay_exact() {
+        let f = Fixture::new();
+        save_json(&f.path, &Fixture::pref("en")).unwrap();
+        save_json(&f.path, &Fixture::pref("ru")).unwrap();
+        let primary = fs::read(&f.path).unwrap();
+        let backup = backup_path(&f.path);
+        let previous = fs::read(&backup).unwrap();
+        let store = JsonStore::default();
+
+        let unchanged = store
+            .update(
+                &f.path,
+                || panic!("valid primary must prevent defaults"),
+                |prefs: &mut Preferences| {
+                    prefs.language = "es".into();
+                    Ok((17u32, false))
+                },
+            )
+            .unwrap();
+        assert_eq!(unchanged, 17);
+        assert_eq!(fs::read(&f.path).unwrap(), primary);
+        assert_eq!(fs::read(&backup).unwrap(), previous);
+
+        let error = store
+            .update::<Preferences, ()>(
+                &f.path,
+                || panic!("valid primary must prevent defaults"),
+                |prefs| {
+                    prefs.language = "es".into();
+                    Err("Rejected change".into())
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error, "Rejected change");
+        assert_eq!(fs::read(&f.path).unwrap(), primary);
+        assert_eq!(fs::read(backup).unwrap(), previous);
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn given_serialization_error_when_saving_then_no_existing_bytes_are_repaired_or_rotated() {
+        #[derive(Deserialize)]
+        struct RejectedValue;
+        impl Serialize for RejectedValue {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("Synthetic serialization failure"))
+            }
+        }
+        let f = Fixture::new();
+        let damaged = b"{damaged";
+        let backup = backup_path(&f.path);
+        fs::write(&f.path, damaged).unwrap();
+        fs::write(&backup, b"null").unwrap();
+
+        let error = save_json(&f.path, &RejectedValue).unwrap_err();
+
+        assert!(error.starts_with("Cannot serialize config:"));
+        assert_eq!(fs::read(&f.path).unwrap(), damaged);
+        assert_eq!(fs::read(backup).unwrap(), b"null");
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn given_directory_collision_when_atomic_rename_fails_then_owned_staging_file_is_removed() {
+        let f = Fixture::new();
+        fs::create_dir(&f.path).unwrap();
+        let sentinel = f.path.join("owned-fixture.txt");
+        fs::write(&sentinel, b"preserve").unwrap();
+
+        assert!(atomic_replace(&f.path, b"candidate").is_err());
+
+        assert_eq!(fs::read(sentinel).unwrap(), b"preserve");
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn given_poisoned_transaction_when_reading_or_updating_then_no_mutation_is_admitted() {
+        let f = Fixture::new();
+        save_json(&f.path, &Fixture::pref("en")).unwrap();
+        save_json(&f.path, &Fixture::pref("ru")).unwrap();
+        let primary = fs::read(&f.path).unwrap();
+        let backup = backup_path(&f.path);
+        let previous = fs::read(&backup).unwrap();
+        let store = JsonStore::default();
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = store.update::<Preferences, ()>(
+                &f.path,
+                || panic!("valid primary must prevent defaults"),
+                |prefs| {
+                    prefs.language = "es".into();
+                    panic!("Synthetic transaction interruption")
+                },
+            );
+        }));
+        assert!(unwind.is_err());
+
+        assert_eq!(
+            store.read::<Preferences>(&f.path).unwrap_err(),
+            "Config store lock poisoned"
+        );
+        assert_eq!(
+            store
+                .update::<Preferences, ()>(
+                    &f.path,
+                    || panic!("poisoned lock must prevent defaults"),
+                    |_| panic!("poisoned lock must prevent mutation"),
+                )
+                .unwrap_err(),
+            "Config store lock poisoned"
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), primary);
+        assert_eq!(fs::read(backup).unwrap(), previous);
+        assert_eq!(fs::read_dir(&f.dir).unwrap().count(), 2);
+    }
+
     #[cfg(unix)]
     #[test]
     fn mode_b_atomic_config_and_backup_are_not_accessible_to_other_users() {

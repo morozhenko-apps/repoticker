@@ -85,6 +85,15 @@ runtime diagnostics and a later separate production-release gate.
 ## Unpublished desktop bundler diagnostics
 Native acceptance is separate from the successful Rust compile and unit-test gates. On Ubuntu 24.04, a Tauri executable and DEB may build while the external AppImage `linuxdeploy` step fails. The dev-only candidate workflow sets `NO_STRIP=true` for the Linux bundling command to avoid a known incompatibility between `linuxdeploy`'s stripping tool and modern ELF relocation sections; it also enables verbose Tauri diagnostics to make future bundling failures actionable. This flag does not disable Cargo release optimization, ABI checks, or artifact integrity verification. A passing bundle still requires installed KDE acceptance.
 
+Native Tumbleweed RPM acceptance uses an immutable linux/amd64 image
+manifest from the official openSUSE registry. If upstream retires the
+pinned manifest, resolve the supported replacement from the official
+registry, verify the manifest digest, platform, OBS provenance and image
+signature against the official openSUSE Container Signing Key before
+updating the pin. Do not substitute a mutable tag, unverified mirror, or
+skip the native transaction. The ordinary dev candidate workflow must
+validate the replacement.
+
 The Windows NSIS candidate depends on Tauri's verified external NSIS toolchain download. An upstream HTTP 5xx is a packaging dependency failure, not a proven application defect. Preserve Tauri's tool verification, the full NSIS build, required checksums, provenance sidecars, and fail-closed artifact upload conditions. Investigate persistent download failures rather than using unverified mirrors or skipping the packaging gate. Unpublished candidate validation never authorizes publishing or changing release branches.
 
 ## Build toolchain integrity

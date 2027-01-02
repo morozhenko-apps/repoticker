@@ -17,6 +17,21 @@ cleanup deadline, not an instantaneous process-state sample.
 
 Rust owns native windows, system tray, Git processes, OS notifications, settings persistence, platform autostart and secure credential access. The interface presents snapshots and user commands without direct access to credential material or arbitrary filesystem/network privileges.
 
+### Non-secret preference persistence
+
+The shared JSON store serializes per-process read/modify/write operations.
+A valid primary remains authoritative even if its backup is unreadable.
+Only absence or invalid JSON/schema permits recovery from a valid backup;
+other I/O errors, failed serialization or a poisoned transaction lock fail
+closed. Recovery preserves the exact backup bytes and quarantines existing
+invalid primary bytes before replacement. A no-op or rejected mutation must
+not rotate valid snapshots; a required read recovery is independent of the
+subsequent mutation. A failed atomic rename removes only its owned staging
+file. Synthetic filesystem regression fixtures exercise these boundaries and
+private file permissions without using real settings or credential stores.
+Physical storage exhaustion and platform-native credential/release acceptance
+remain independent of these preferences tests.
+
 ## GitHub integration
 
 GitHub Device Flow, token handling, HTTPS requests, response validation, permissions, pagination, rate limiting and conditional caching are owned by the native layer. Only bounded projected data is sent to the interface. The native monitor cache accepts the main window's display snapshot and reconstructs an allowlisted projection: only the counts, coverage, verification clocks, scope owner and bounded runner/job display fields consumed by the card and hover surface are retained. Extra properties are discarded recursively; malformed recognized values reject the whole update before mutation. Status messages use a fixed vocabulary and a bounded retry deadline. Disconnect clears the cached metrics. Native HTTPS and WSS share an explicitly initialized AWS-LC Rustls provider with hybrid ML-KEM key exchange preferred and classical fallback retained; certificate and hostname validation remain mandatory. Workflows, jobs, runners and usage data retain independent completeness states so unavailable API information is never treated as zero. Keep last verified presentation separately from live collection state, scoped to the current authorization and repository identities. Preserve it only for transient failures; clear affected data on authorization or scope changes and on verified access failures. Keep the existing verification timestamps and localize the failure explanation in the existing hover details. Rate-limit responses preserve conditional cache entries; authorization failures still invalidate them. Polling should respect the remaining provider budget and reset deadline in addition to the existing per-repository interval. Separate Git operation completion from local status refresh; revalidate affected checkouts before admitting another mutation. Each bounded Fetch worker records its own outcome and inspects its checkout before reporting completion; sequential Safe Sync does the same. The existing progress event carries the bounded repository presentation, not command output. Update only the affected enrolled row and preserve newer per-row results against scans started earlier. A final authoritative scan still reconciles membership and state; mutations remain subject to the native operation lock and safety checks. Show the pending post-operation reconciliation explicitly on Safe Sync until the current snapshot is published; keep Fetch available after operation completion. Do not report the reconciliation as Git progress or enable a mutation from an unverified snapshot. Reuse existing folder-exclusion settings and keep remote-access state independent of CI and local Git cleanliness. Validate transient failures, scope transitions, incomplete inventories, fetch recovery, exclusion and refresh races with regression tests before publication.

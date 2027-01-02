@@ -94,6 +94,45 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaises(module.Rejected):
             self.admit()
 
+    def test_annotated_release_tag_resolves_exact_commit(self):
+        tag_sha = "d" * 40
+        self.tag["object"] = {"type": "tag", "sha": tag_sha}
+        original_api = self.api
+        requests = []
+        def read_api(path, **kwargs):
+            requests.append(path)
+            if path == f"repos/{self.repo}/git/tags/{tag_sha}":
+                return {"sha": tag_sha, "tag": "v1.2.3",
+                        "object": {"type": "commit", "sha": self.commit}}
+            return original_api(path, **kwargs)
+        self.api = read_api
+        self.assertEqual(self.admit()["commit"], self.commit)
+        self.assertEqual(requests.count(f"repos/{self.repo}/git/tags/{tag_sha}"), 1)
+
+    def test_invalid_annotated_release_tag_rejected(self):
+        tag_sha = "d" * 40
+        self.tag["object"] = {"type": "tag", "sha": tag_sha}
+        original_api = self.api
+        valid = {"sha": tag_sha, "tag": "v1.2.3",
+                 "object": {"type": "commit", "sha": self.commit}}
+        for field, value in (("sha", "e" * 40), ("tag", "v1.2.4"),
+                             ("object", {"type": "tag", "sha": self.commit}),
+                             ("object", {"type": "commit", "sha": "e" * 40}),
+                             ("object", None)):
+            with self.subTest(field=field, value=value):
+                def read_api(path, **kwargs):
+                    if path == f"repos/{self.repo}/git/tags/{tag_sha}":
+                        return {**valid, field: value}
+                    return original_api(path, **kwargs)
+                self.api = read_api
+                with self.assertRaises(module.Rejected):
+                    self.admit()
+
+    def test_malformed_annotated_tag_ref_rejected_without_fetch(self):
+        self.tag["object"] = {"type": "tag", "sha": "../bad"}
+        with self.assertRaises(module.Rejected):
+            self.admit()
+
     def test_mutable_installer_rejected(self):
         self.pointer["files"]["windows"]["installer"]["url"] = self.url.replace("1.2.3", "latest")
         with self.assertRaises(module.Rejected):

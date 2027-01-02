@@ -133,6 +133,9 @@ private paths or secret bytes in logs.
 
 WinGet is an independent distribution channel. Its reusable workflow admits
 only an exact successful release run and a matching public versioned installer.
+Resolve the version ref as a direct commit or one annotated tag whose object ID,
+tag name and commit target match the requested version and successful release
+run. Reject malformed, nested or mismatched tag objects before generation.
 It checks the accepted upstream catalog baseline, generates manifests with the
 reviewed Microsoft manifest creator, verifies the published SHA-256 and runs
 native install, upgrade, uninstall and reinstall checks on an isolated Windows

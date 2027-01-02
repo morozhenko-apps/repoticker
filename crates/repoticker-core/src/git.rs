@@ -2211,6 +2211,116 @@ mod fetch_cancellation_tests {
     }
 
     #[test]
+    fn given_concurrent_cancel_requests_each_owned_group_is_targeted_once() {
+        use std::sync::{Barrier, Mutex};
+
+        let token = Arc::new(FetchCancellation::default());
+        let starting = Arc::new(Barrier::new(3));
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        for pid in [41, 42] {
+            assert!(token.register(pid).unwrap());
+        }
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let (token, starting, signals) = (
+                    Arc::clone(&token),
+                    Arc::clone(&starting),
+                    Arc::clone(&signals),
+                );
+                thread::spawn(move || {
+                    starting.wait();
+                    token.cancel_with(|pid| {
+                        signals.lock().unwrap().push(pid);
+                        Ok(())
+                    })
+                })
+            })
+            .collect();
+
+        starting.wait();
+        let outcomes: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap().unwrap())
+            .collect();
+
+        assert_eq!(outcomes.iter().filter(|&&changed| changed).count(), 1);
+        assert_eq!(*signals.lock().unwrap(), vec![41, 42]);
+        assert!(token.is_cancelled());
+        assert!(!token.register(43).unwrap());
+        for pid in [41, 42] {
+            assert!(token.unregister(pid).unwrap());
+        }
+        assert!(!token.unregister(43).unwrap());
+    }
+
+    #[test]
+    fn given_two_fetch_operations_cancelling_one_never_targets_the_other() {
+        let first = FetchCancellation::default();
+        let second = FetchCancellation::default();
+        assert!(first.register(41).unwrap());
+        assert!(second.register(42).unwrap());
+        let mut signalled = Vec::new();
+
+        assert!(first
+            .cancel_with(|pid| {
+                signalled.push(pid);
+                Ok(())
+            })
+            .unwrap());
+
+        assert_eq!(signalled, vec![41]);
+        assert!(first.is_cancelled());
+        assert!(!second.is_cancelled());
+        assert!(!first.register(43).unwrap());
+        assert!(second.register(43).unwrap());
+        assert!(first.unregister(41).unwrap());
+        assert!(!second.unregister(42).unwrap());
+        assert!(second
+            .cancel_with(|pid| {
+                signalled.push(pid);
+                Ok(())
+            })
+            .unwrap());
+        assert_eq!(signalled, vec![41, 43]);
+        assert!(second.unregister(43).unwrap());
+    }
+
+    #[test]
+    fn given_untargeted_signal_or_normal_exit_preserve_exact_child_outcome() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+
+        for (raw, targeted, cancelled) in [
+            (0, false, false),
+            (0, true, false),
+            (7 << 8, false, false),
+            (7 << 8, true, false),
+            (9, false, false),
+            (9, true, true),
+            (15, false, false),
+            (15, true, true),
+        ] {
+            let status = ExitStatus::from_raw(raw);
+            let output = Output {
+                status,
+                stdout: b"synthetic stdout".to_vec(),
+                stderr: b"synthetic stderr".to_vec(),
+            };
+
+            let outcome = classify_fetch_completion(Ok(output), targeted);
+
+            if cancelled {
+                assert_eq!(outcome.unwrap_err().0, FETCH_CANCELLED);
+            } else {
+                let output = outcome.unwrap();
+                assert_eq!(output.status, status);
+                assert_eq!(output.stdout, b"synthetic stdout");
+                assert_eq!(output.stderr, b"synthetic stderr");
+            }
+        }
+    }
+
+    #[test]
     fn cancelling_two_owned_fetch_children_yields_two_distinct_cancelled_results() {
         let cancellation = Arc::new(FetchCancellation::default());
         let (tx, rx) = mpsc::channel();

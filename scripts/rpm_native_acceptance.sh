@@ -2,7 +2,7 @@
 # Disposable native package-manager test. Never install on the build host.
 set -Eeuo pipefail
 
-TUMBLEWEED='registry.opensuse.org/opensuse/tumbleweed@sha256:9cef4b7221f2858a39e1196ed1569870205c29822bd8fc75b7ef41128b399fb4'
+TUMBLEWEED='registry.opensuse.org/opensuse/tumbleweed@sha256:d5e82b14323b097c6d2108f70d928d0492c190ef081d275eddd32cd6f4c62197'
 
 refuse() { printf 'RPM acceptance refused: %s\n' "$1" >&2; exit 1; }
 

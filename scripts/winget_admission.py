@@ -141,9 +141,21 @@ def release_state(package_id, repo, workflow, run_id, style, read_api=api, read_
     version = pointer.get("version")
     version_key(version)
     require(pointer.get("tag") == "v" + version and pointer.get("commit") == commit, "published-source-mismatch")
-    tag = read_api(f"repos/{repo}/git/ref/tags/v{version}")
-    require(tag.get("ref") == "refs/tags/v" + version and tag.get("object", {}).get("type") == "commit"
-            and tag["object"].get("sha") == commit, "tag-source-mismatch")
+    tag_name = "v" + version
+    tag = read_api(f"repos/{repo}/git/ref/tags/{tag_name}")
+    require(isinstance(tag, dict) and tag.get("ref") == "refs/tags/" + tag_name,
+            "tag-source-mismatch")
+    target = tag.get("object")
+    require(isinstance(target, dict), "tag-source-mismatch")
+    if target.get("type") == "tag":
+        tag_sha = target.get("sha")
+        require(isinstance(tag_sha, str) and COMMIT.fullmatch(tag_sha), "tag-source-mismatch")
+        annotated = read_api(f"repos/{repo}/git/tags/{tag_sha}")
+        require(isinstance(annotated, dict) and annotated.get("sha") == tag_sha
+                and annotated.get("tag") == tag_name, "tag-source-mismatch")
+        target = annotated.get("object")
+    require(isinstance(target, dict) and target.get("type") == "commit"
+            and target.get("sha") == commit, "tag-source-mismatch")
     filename = f"{product}-Setup-{version}-win-x64.exe"
     url = base + "windows/" + filename
     if pointer.get("schema") == 2:

@@ -11,7 +11,7 @@ owned-group termination and drain check. Confirmation of a signal request
 and pipe closure does not certify that every descendant has already been
 reaped; the operation remains an error with an unknown outcome. On Linux,
 the regression checks termination of the original helper within the existing
-cleanup deadline, not an instantaneous process-state sample.
+cleanup deadline, not an instantaneous process-state sample. Concurrent Cancel requests must target each registered process group only once within their own Fetch operation. Unrelated or untargeted signal exits retain their original outcome; cancellation must not erase a successful or ordinary failed exit.
 
 ## Native desktop
 

@@ -103,3 +103,106 @@ test("full scan retains unknown discovered row until verified status returns", (
   assert.equal(recovered.repositories.length, 2);
   assert.equal(syncReadyCommitCount(recovered.repositories), 5);
 });
+
+test("Given a newer failed checkout inspection When a stale known scan returns Then Safe Sync remains ineligible", () => {
+  const updates = createRepositoryUpdates();
+  const before = initial();
+  const started = updates.revision();
+
+  const failed = updates.complete(before, "a", null);
+  const stale = updates.reconcile(before, started);
+
+  const expected = { ...before.repositories[0], branch: "—", upstream: null,
+    ahead: null, behind: null, dirty: null, sync_state: "unknown", fetch_required: true };
+  for (const snapshot of [failed, stale]) {
+    assert.deepEqual(snapshot.repositories[0], expected);
+    assert.equal(snapshot.repositories[1], before.repositories[1]);
+    assert.equal(snapshot.runner_state, before.runner_state);
+    assert.deepEqual(repoRowIndicator(snapshot.repositories[0], "success"),
+      { kind: "unknown", text: "—" });
+    assert.equal(syncReadyCommitCount(snapshot.repositories), 2);
+  }
+
+  const recovered = updates.reconcile(before, updates.revision());
+  assert.deepEqual(recovered.repositories, before.repositories);
+  assert.equal(syncReadyCommitCount(recovered.repositories), 5);
+});
+
+test("Given a newer verified completion When an earlier scan reports unknown Then only the verified row recovers", () => {
+  const updates = createRepositoryUpdates();
+  const before = initial();
+  const unknown = updates.complete(before, "a", null);
+  const started = updates.revision();
+
+  const verified = repo("a", 9);
+  updates.complete(unknown, "a", verified);
+  const reconciled = updates.reconcile(unknown, started);
+
+  assert.equal(reconciled.repositories[0], verified);
+  assert.equal(reconciled.repositories[1], before.repositories[1]);
+  assert.deepEqual(repoRowIndicator(reconciled.repositories[0], "success"),
+    { kind: "git", text: "↓9", ahead: 0, behind: 9 });
+  assert.equal(syncReadyCommitCount(reconciled.repositories), 11);
+  assert.equal(reconciled.runner_state, before.runner_state);
+  assert.equal(unknown.repositories[0].behind, null);
+});
+
+test("Given updates on opposite sides of the scan revision When reconciling Then only later updates survive", () => {
+  const updates = createRepositoryUpdates();
+  const before = initial();
+
+  updates.complete(before, "a", repo("a", 12));
+  const started = updates.revision();
+  updates.complete(before, "b", null);
+  const reconciled = updates.reconcile(before, started);
+
+  assert.equal(reconciled.repositories[0], before.repositories[0],
+    "authoritative scan replaces update at exact start revision");
+  assert.equal(reconciled.repositories[1].sync_state, "unknown");
+  assert.equal(syncReadyCommitCount(reconciled.repositories), 3);
+  assert.equal(updates.revision(), started + 1);
+
+  // The repeated scan projection still protects the newer update, then a later
+  // authoritative scan consumes it. Neither reply advances the completion clock.
+  assert.deepEqual(updates.reconcile(before, started), reconciled);
+  const newest = updates.reconcile(before, updates.revision());
+  assert.deepEqual(newest.repositories, before.repositories);
+  assert.equal(updates.revision(), started + 1);
+});
+
+test("Given a completion with invalid identity When it arrives Then no revision or row changes", () => {
+  const invalid = [
+    [null, null], [undefined, null], [0, null], ["", null],
+    ["a", undefined], ["a", {}], ["a", repo("b")],
+  ];
+  for (const [path, repository] of invalid) {
+    const updates = createRepositoryUpdates();
+    const before = initial();
+    const started = updates.revision();
+
+    assert.equal(updates.complete(before, path, repository), before);
+    assert.equal(updates.revision(), started);
+    assert.deepEqual(updates.reconcile(before, started).repositories, before.repositories);
+    assert.equal(syncReadyCommitCount(before.repositories), 5);
+  }
+});
+
+test("Given a checkout removed by an authoritative scan When its late completion arrives Then membership stays authoritative", () => {
+  for (const completion of [null, repo("a", 9)]) {
+    const updates = createRepositoryUpdates();
+    const before = initial();
+    const started = updates.revision();
+    const removed = { ...before, repositories: [before.repositories[1]] };
+
+    const after = updates.complete(removed, "a", completion);
+    const reconciled = updates.reconcile(removed, started);
+
+    assert.deepEqual(after.repositories, removed.repositories);
+    assert.deepEqual(reconciled.repositories, removed.repositories);
+    assert.equal(syncReadyCommitCount(reconciled.repositories), 2);
+    assert.equal(reconciled.runner_state, before.runner_state);
+    const laterScan = updates.reconcile(before, updates.revision());
+    assert.deepEqual(laterScan.repositories, before.repositories);
+    assert.equal(syncReadyCommitCount(laterScan.repositories), 5);
+  }
+});
